@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">DaxTune</string>
+    <string name="smoke_subtitle">Фаза 3 — Проверка RootService и Dolby</string>
+    <string name="status_probing">Подключение к RootService…</string>
+    <string name="status_root_ok">RootService активен</string>
+    <string name="status_root_error">Ошибка RootService</string>
+    <string name="label_root_identity">Root-процесс</string>
+    <string name="label_selinux">Контекст SELinux</string>
+    <string name="label_dax_version">Версия Dolby DAX</string>
+    <string name="label_xml_path">Активный XML-конфиг</string>
+    <string name="label_overlay_source">База конфига</string>
+    <string name="label_sqlite_db">SQLite-кэш</string>
+    <string name="base_oem_stock">Сток OEM (без оверлея)</string>
+    <string name="action_refresh">Обновить проверку</string>
+</resources>

@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">DaxTune</string>
+    <string name="smoke_subtitle">Phase 3 — RootService &amp; Dolby Probe</string>
+    <string name="status_probing">Connecting to RootService…</string>
+    <string name="status_root_ok">RootService Active</string>
+    <string name="status_root_error">RootService Error</string>
+    <string name="label_root_identity">Root Process</string>
+    <string name="label_selinux">SELinux Context</string>
+    <string name="label_dax_version">Dolby DAX Version</string>
+    <string name="label_xml_path">Active XML Config</string>
+    <string name="label_overlay_source">Config Base</string>
+    <string name="label_sqlite_db">SQLite Cache</string>
+    <string name="base_oem_stock">OEM Stock (unmodified)</string>
+    <string name="action_refresh">Refresh Probe</string>
+</resources>
