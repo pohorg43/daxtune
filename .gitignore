@@ -1,0 +1,44 @@
+# Gradle & Android build outputs
+.gradle/
+build/
+**/build/
+*.apk
+*.ap_
+*.aab
+*.dex
+*.class
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Local config & keystores
+local.properties
+*.jks
+*.keystore
+signing.properties
+
+# IDE & OS
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+*~
+*.swp
+
+# Reverse-engineering dumps & device backups (NEVER commit proprietary OEM binaries)
+dumps/
+reverse_dumps/
+backups/
+*.so
+*.db
+*.db-wal
+*.db-shm
+*.img
+*.bin
+*.r2
+
+# Logs & temp
+*.log
+tmp/
+scratch/
