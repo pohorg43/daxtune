@@ -327,12 +327,12 @@ fun ExpressiveSlider(
                                 finalSnappedFrac = snappedFrac
 
                                 if (currentIsDiscrete) {
-                                    // Edge-to-edge magnetic aura: ±27% of step width around each tick.
-                                    // Crossing midpoint bridges seamlessly from old edge to near edge of new tick!
+                                    // Crisp edge-to-edge magnetic aura: ±17% of step width around each tick.
+                                    // Tighter magnetic zone makes the snap-across feel much more pronounced!
                                     val stepWidth = 1f / (currentSteps + 1).toFloat()
                                     val deltaFromTick = (clampedFrac - snappedFrac)
                                         .coerceIn(-stepWidth * 0.5f, stepWidth * 0.5f)
-                                    val magTarget = (snappedFrac + deltaFromTick * 0.54f).coerceIn(0f, 1f)
+                                    val magTarget = (snappedFrac + deltaFromTick * 0.34f).coerceIn(0f, 1f)
 
                                     if (stepIdx != latchedStepIdx) {
                                         latchedStepIdx = stepIdx
