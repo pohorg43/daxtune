@@ -51,6 +51,9 @@ class DaxTuneController(context: Context) {
     var hapticFeedbackEnabled by mutableStateOf(prefs.getBoolean("haptic_feedback", true))
         private set
 
+    var showUnusedProfiles by mutableStateOf(prefs.getBoolean("show_unused_profiles", false))
+        private set
+
     var isLoading by mutableStateOf(true)
         private set
     var errorMessage by mutableStateOf<String?>(null)
@@ -148,6 +151,11 @@ class DaxTuneController(context: Context) {
     fun updateHapticFeedback(enabled: Boolean) {
         hapticFeedbackEnabled = enabled
         prefs.edit().putBoolean("haptic_feedback", enabled).apply()
+    }
+
+    fun updateShowUnusedProfiles(enabled: Boolean) {
+        showUnusedProfiles = enabled
+        prefs.edit().putBoolean("show_unused_profiles", enabled).apply()
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {

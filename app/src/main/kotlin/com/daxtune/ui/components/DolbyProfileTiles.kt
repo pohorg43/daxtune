@@ -112,9 +112,13 @@ private fun localizedProfileName(rawName: String): String {
         key.contains("dynamic") || key.contains("smart") -> stringResource(R.string.profile_dynamic)
         key.contains("movie") -> stringResource(R.string.profile_movie)
         key.contains("music") -> stringResource(R.string.profile_music)
+        key == "game2" || key.contains("game 2") -> "${stringResource(R.string.profile_game)} 2"
         key.contains("game") -> stringResource(R.string.profile_game)
         key.contains("voice") -> stringResource(R.string.profile_voice)
-        else -> rawName
+        key.startsWith("mobility_") -> rawName.removePrefix("Mobility_").replace('_', ' ')
+            .replaceFirstChar { it.uppercase() }
+        key == "bcap" -> "Capture"
+        else -> rawName.replace('_', ' ')
     }
 }
 
@@ -142,6 +146,7 @@ fun DolbyRouteAndProfileSelector(
     selectedTuningName: String,
     profiles: List<DaxProfile>,
     matchingTunings: List<DaxTuning>,
+    showUnusedProfiles: Boolean = false,
     onSelectEndpoint: (String) -> Unit,
     onSelectProfile: (DaxProfile) -> Unit,
     onSelectTuning: (String) -> Unit
@@ -150,15 +155,19 @@ fun DolbyRouteAndProfileSelector(
     var showProfileTiles by remember { mutableStateOf(true) }
     var showTuningSheet by remember { mutableStateOf(false) }
 
-    // Only expose profiles selectable in system Dolby UI (core IDs 0..3: Dynamic, Movie, Music, Game),
-    // plus current active profile if an OEM selected another ID.
-    val defaultProfiles = remember(profiles, selectedProfileId) {
-        val core = profiles.filter { it.group == "default" && it.id in 0..3 }
-        val activeExtra = profiles.firstOrNull { it.id == selectedProfileId && core.none { c -> c.id == it.id } }
-        val combined = if (activeExtra != null) core + activeExtra else core
-        combined.ifEmpty { profiles.take(4) }
+    // By default expose only core profiles selectable in system Dolby UI (IDs 0..3);
+    // when showUnusedProfiles is enabled in Settings, expose all profiles present in XML.
+    val visibleProfiles = remember(profiles, selectedProfileId, showUnusedProfiles) {
+        if (showUnusedProfiles) {
+            profiles
+        } else {
+            val core = profiles.filter { it.group == "default" && it.id in 0..3 }
+            val activeExtra = profiles.firstOrNull { it.id == selectedProfileId && core.none { c -> c.id == it.id } }
+            val combined = if (activeExtra != null) core + activeExtra else core
+            combined.ifEmpty { profiles.take(4) }
+        }
     }
-    val activeProfile = defaultProfiles.firstOrNull { it.id == selectedProfileId } ?: defaultProfiles.firstOrNull()
+    val activeProfile = visibleProfiles.firstOrNull { it.id == selectedProfileId } ?: visibleProfiles.firstOrNull()
     val activeTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -285,7 +294,7 @@ fun DolbyRouteAndProfileSelector(
             exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                defaultProfiles.chunked(2).forEach { rowProfiles ->
+                visibleProfiles.chunked(2).forEach { rowProfiles ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)

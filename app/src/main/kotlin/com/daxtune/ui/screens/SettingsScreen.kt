@@ -148,6 +148,13 @@ fun SettingsScreen(controller: DaxTuneController) {
                 checked = controller.hapticFeedbackEnabled,
                 onCheckedChange = { controller.updateHapticFeedback(it) }
             )
+            HorizontalDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_unused_profiles),
+                subtitle = stringResource(R.string.settings_unused_profiles_desc),
+                checked = controller.showUnusedProfiles,
+                onCheckedChange = { controller.updateShowUnusedProfiles(it) }
+            )
         }
 
         // Hardware Safety & Overlay Card

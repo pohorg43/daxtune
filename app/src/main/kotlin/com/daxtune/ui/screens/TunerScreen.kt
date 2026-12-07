@@ -117,6 +117,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 selectedTuningName = controller.selectedTuningName,
                 profiles = workDoc.profiles,
                 matchingTunings = matchingTunings,
+                showUnusedProfiles = controller.showUnusedProfiles,
                 onSelectEndpoint = { controller.selectEndpointAndTuning(it) },
                 onSelectProfile = { profile -> controller.selectProfileAndMatchTuning(profile.id, profile.name) },
                 onSelectTuning = { controller.selectedTuningName = it }
@@ -536,6 +537,26 @@ fun TunerScreen(controller: DaxTuneController) {
                                 )
                             }
                         )
+                        val vbMixFreq = selectedTuning.getIntList("virtual-bass-mix-frequency")
+                        if (vbMixFreq.size == 2) {
+                            HorizontalDivider()
+                            SliderParamRow(
+                                label = "VB Mix Frequency Low",
+                                rawValue = vbMixFreq[0], minRaw = 0, maxRaw = 1500, unit = ParamUnit.HERTZ,
+                                onChanged = { v ->
+                                    val hi = vbMixFreq[1].coerceAtLeast(v)
+                                    controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-mix-frequency", listOf(v, hi))
+                                }
+                            )
+                            SliderParamRow(
+                                label = "VB Mix Frequency High",
+                                rawValue = vbMixFreq[1], minRaw = 0, maxRaw = 1500, unit = ParamUnit.HERTZ,
+                                onChanged = { v ->
+                                    val lo = vbMixFreq[0].coerceAtMost(v)
+                                    controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-mix-frequency", listOf(lo, v))
+                                }
+                            )
+                        }
                         val h2 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_2", -6)
                         val h3 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_3", -30)
                         val h4 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_4", -192)
@@ -633,8 +654,9 @@ fun TunerScreen(controller: DaxTuneController) {
                         }
                     }
 
-                    // Card 4: Surround & Virtualizer (Angles, Modes, Start Band/Bin)
+                    // Card 4: Surround & Virtualizer (context-filtered by Speaker vs Headphones!)
                     CollapsibleTunerCard(title = stringResource(R.string.tuner_section_virtualizer)) {
+                        val isHeadphoneRoute = controller.selectedEndpoint == "headphone"
                         if (ep != null) {
                             BoolParamRow(
                                 label = "Surround Decoder",
@@ -658,12 +680,14 @@ fun TunerScreen(controller: DaxTuneController) {
                                 minRaw = 0, maxRaw = 18, unit = ParamUnit.INTEGER,
                                 onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "virtualizer-start-band", it.toString()) }
                             )
-                            SliderParamRow(
-                                label = "Headphone Steerer Distance",
-                                rawValue = ep.getInt("headphone-virtualizer-steerer-source-distance", 4),
-                                minRaw = 4, maxRaw = 64, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "headphone-virtualizer-steerer-source-distance", it.toString()) }
-                            )
+                            if (isHeadphoneRoute) {
+                                SliderParamRow(
+                                    label = "Headphone Steerer Distance",
+                                    rawValue = ep.getInt("headphone-virtualizer-steerer-source-distance", 4),
+                                    minRaw = 4, maxRaw = 64, unit = ParamUnit.INTEGER,
+                                    onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "headphone-virtualizer-steerer-source-distance", it.toString()) }
+                                )
+                            }
                         }
                         if (selectedProfile != null) {
                             HorizontalDivider()
@@ -673,56 +697,60 @@ fun TunerScreen(controller: DaxTuneController) {
                                 minRaw = 0, maxRaw = 8, unit = ParamUnit.INTEGER,
                                 onChanged = { controller.updateProfileParam(selectedProfile.id, "surround-decoder-diffuse-relocating-to-front-amount", it.toString()) }
                             )
+                            if (isHeadphoneRoute) {
+                                SliderParamRow(
+                                    label = "Headphone Virtualizer Mode (0–2)",
+                                    rawValue = selectedProfile.getInt("headphone-virtualizer-mode"),
+                                    minRaw = 0, maxRaw = 2, unit = ParamUnit.ENUM_INDEX,
+                                    onChanged = { controller.updateProfileParam(selectedProfile.id, "headphone-virtualizer-mode", it.toString()) }
+                                )
+                                SliderParamRow(
+                                    label = "Headphone L/R Angle",
+                                    rawValue = selectedProfile.getInt("advanced-headphone-virtualizer-lr-angle", 45),
+                                    minRaw = 0, maxRaw = 90, unit = ParamUnit.DEGREES,
+                                    onChanged = { controller.updateProfileParam(selectedProfile.id, "advanced-headphone-virtualizer-lr-angle", it.toString()) }
+                                )
+                            }
+                        }
+                        if (!isHeadphoneRoute) {
+                            HorizontalDivider()
                             SliderParamRow(
-                                label = "Headphone Virtualizer Mode (0–2)",
-                                rawValue = selectedProfile.getInt("headphone-virtualizer-mode"),
+                                label = "Speaker Virtualizer Mode (0–2)",
+                                rawValue = selectedTuning.getInt("speaker-virtualizer-mode"),
                                 minRaw = 0, maxRaw = 2, unit = ParamUnit.ENUM_INDEX,
-                                onChanged = { controller.updateProfileParam(selectedProfile.id, "headphone-virtualizer-mode", it.toString()) }
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "speaker-virtualizer-mode", it.toString()) }
                             )
                             SliderParamRow(
-                                label = "Headphone L/R Angle",
-                                rawValue = selectedProfile.getInt("advanced-headphone-virtualizer-lr-angle", 45),
-                                minRaw = 0, maxRaw = 90, unit = ParamUnit.DEGREES,
-                                onChanged = { controller.updateProfileParam(selectedProfile.id, "advanced-headphone-virtualizer-lr-angle", it.toString()) }
+                                label = "Height Filter Mode (0–3)",
+                                rawValue = selectedTuning.getInt("height-filter-mode"),
+                                minRaw = 0, maxRaw = 3, unit = ParamUnit.ENUM_INDEX,
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "height-filter-mode", it.toString()) }
+                            )
+                            SliderParamRow(
+                                label = "Speaker Virtualizer Start Bin",
+                                rawValue = selectedTuning.getInt("advanced-speaker-virtualizer-start-bin", 6),
+                                minRaw = 0, maxRaw = 76, unit = ParamUnit.INTEGER,
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "advanced-speaker-virtualizer-start-bin", it.toString()) }
+                            )
+                            SliderParamRow(
+                                label = "Front Speaker Angle",
+                                rawValue = selectedTuning.getInt("virtualizer-front-speaker-angle", 22),
+                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-front-speaker-angle", it.toString()) }
+                            )
+                            SliderParamRow(
+                                label = "Height Speaker Angle",
+                                rawValue = selectedTuning.getInt("virtualizer-height-speaker-angle", 10),
+                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-height-speaker-angle", it.toString()) }
+                            )
+                            SliderParamRow(
+                                label = "Surround Speaker Angle",
+                                rawValue = selectedTuning.getInt("virtualizer-surround-speaker-angle", 10),
+                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-surround-speaker-angle", it.toString()) }
                             )
                         }
-                        HorizontalDivider()
-                        SliderParamRow(
-                            label = "Speaker Virtualizer Mode (0–2)",
-                            rawValue = selectedTuning.getInt("speaker-virtualizer-mode"),
-                            minRaw = 0, maxRaw = 2, unit = ParamUnit.ENUM_INDEX,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "speaker-virtualizer-mode", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Height Filter Mode (0–3)",
-                            rawValue = selectedTuning.getInt("height-filter-mode"),
-                            minRaw = 0, maxRaw = 3, unit = ParamUnit.ENUM_INDEX,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "height-filter-mode", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Speaker Virtualizer Start Bin",
-                            rawValue = selectedTuning.getInt("advanced-speaker-virtualizer-start-bin", 6),
-                            minRaw = 0, maxRaw = 76, unit = ParamUnit.INTEGER,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "advanced-speaker-virtualizer-start-bin", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Front Speaker Angle",
-                            rawValue = selectedTuning.getInt("virtualizer-front-speaker-angle", 22),
-                            minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-front-speaker-angle", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Height Speaker Angle",
-                            rawValue = selectedTuning.getInt("virtualizer-height-speaker-angle", 10),
-                            minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-height-speaker-angle", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Surround Speaker Angle",
-                            rawValue = selectedTuning.getInt("virtualizer-surround-speaker-angle", 10),
-                            minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-surround-speaker-angle", it.toString()) }
-                        )
                     }
                 }
             }

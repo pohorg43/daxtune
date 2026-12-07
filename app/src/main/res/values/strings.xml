@@ -25,6 +25,8 @@
     <string name="settings_auto_route_desc">Automatically switch tuning target when plugging headphones or Bluetooth.</string>
     <string name="settings_haptics">Haptic Feedback</string>
     <string name="settings_haptics_desc">Subtle haptic response on sliders, switches, and expressive buttons.</string>
+    <string name="settings_unused_profiles">Unused Profiles</string>
+    <string name="settings_unused_profiles_desc">Show hidden XML profiles (Game 2, Voice, Mobility, etc.).</string>
     <string name="settings_safety">Safety &amp; Overlay</string>
     <string name="settings_about">About</string>
     <string name="settings_about_desc">Lightweight open-source Dolby DAX3 analyzer, live tuner, and systemless config manager.</string>

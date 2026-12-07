@@ -25,6 +25,8 @@
     <string name="settings_auto_route_desc">Автоматически переключать цель тюнинга при подключении наушников или Bluetooth.</string>
     <string name="settings_haptics">Тактильный отклик</string>
     <string name="settings_haptics_desc">Лёгкая вибрация при нажатии кнопок, переключателей и ползунков.</string>
+    <string name="settings_unused_profiles">Неиспользуемые профили</string>
+    <string name="settings_unused_profiles_desc">Показывать скрытые профили из XML (Игра 2, Голос и др.).</string>
     <string name="settings_safety">Безопасность и оверлей</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_about_desc">Лёгкий open-source анализатор, live-тюнер и системлесс-редактор конфигураций Dolby DAX3.</string>
