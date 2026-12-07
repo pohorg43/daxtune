@@ -17,6 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -38,10 +39,13 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.BuildConfig
 import com.daxtune.R
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.theme.ThemeMode
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(controller: DaxTuneController) {
+    val haptics = rememberDaxHaptics()
     var showExpertDialog by remember { mutableStateOf(false) }
 
     if (showExpertDialog) {
@@ -103,8 +107,11 @@ fun SettingsScreen(controller: DaxTuneController) {
                     )
                 }
                 FilledTonalButton(
-                    onClick = { controller.updateThemeMode(nextTheme) },
-                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        haptics.click()
+                        controller.updateThemeMode(nextTheme)
+                    },
+                    shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.filledTonalButtonColors(
                         containerColor = MaterialTheme.colorScheme.primaryContainer,
                         contentColor = MaterialTheme.colorScheme.onPrimaryContainer
@@ -140,6 +147,13 @@ fun SettingsScreen(controller: DaxTuneController) {
                 checked = controller.autoFollowRoute,
                 onCheckedChange = { controller.updateAutoFollowRoute(it) }
             )
+            HorizontalDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_haptics),
+                subtitle = stringResource(R.string.settings_haptics_desc),
+                checked = controller.hapticFeedbackEnabled,
+                onCheckedChange = { controller.updateHapticFeedback(it) }
+            )
         }
 
         // Hardware Safety & Overlay Card
@@ -173,8 +187,11 @@ fun SettingsScreen(controller: DaxTuneController) {
             if (controller.env?.daxTuneModuleInstalled == true) {
                 HorizontalDivider()
                 OutlinedButton(
-                    onClick = { controller.removeSystemlessOverlay() },
-                    shape = RoundedCornerShape(50),
+                    onClick = {
+                        haptics.reset()
+                        controller.removeSystemlessOverlay()
+                    },
+                    shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                     modifier = Modifier.fillMaxWidth()
@@ -239,6 +256,7 @@ private fun SettingsToggleRow(
     enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     val contentAlpha = if (enabled) 1f else 0.45f
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -258,6 +276,13 @@ private fun SettingsToggleRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
             )
         }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = {
+                haptics.toggle(it)
+                onCheckedChange(it)
+            }
+        )
     }
 }

@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,7 +25,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +44,9 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.SemanticPatch
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.ExpressiveActionButtonGroup
+import com.daxtune.ui.components.ExpressiveActionItem
+import com.daxtune.ui.components.ExpressiveButtonStyle
 
 @Composable
 fun PresetsScreen(controller: DaxTuneController) {
@@ -230,23 +233,22 @@ fun PresetsScreen(controller: DaxTuneController) {
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Button(
-                onClick = { showSaveDialog = true },
-                enabled = diff.entries.isNotEmpty(),
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.weight(1f).height(46.dp)
-            ) {
-                Text(stringResource(R.string.preset_save_title), fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = { showImportDialog = true },
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.weight(1f).height(46.dp)
-            ) {
-                Text(stringResource(R.string.action_import), fontWeight = FontWeight.SemiBold)
-            }
-        }
+        ExpressiveActionButtonGroup(
+            items = listOf(
+                ExpressiveActionItem(
+                    label = stringResource(R.string.preset_save_title),
+                    style = ExpressiveButtonStyle.FILLED,
+                    enabled = diff.entries.isNotEmpty(),
+                    onClick = { showSaveDialog = true }
+                ),
+                ExpressiveActionItem(
+                    label = stringResource(R.string.action_import),
+                    style = ExpressiveButtonStyle.OUTLINED,
+                    onClick = { showImportDialog = true }
+                )
+            ),
+            height = 46.dp
+        )
 
         // Current Pending Diff Card
         Card(
@@ -335,26 +337,37 @@ fun PresetsScreen(controller: DaxTuneController) {
                                     )
                                 }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                TextButton(onClick = {
-                                    val mismatch = !p.isSchemaCompatible() ||
-                                        (p.deviceModel.isNotBlank() && currentDevice.isNotBlank() && !p.deviceModel.equals(currentDevice, true)) ||
-                                        (p.daxVersion.isNotBlank() && currentDax.isNotBlank() && !p.daxVersion.equals(currentDax, true))
-                                    if (mismatch) {
-                                        importPreview = p
-                                    } else {
-                                        controller.applyPreset(p)
-                                    }
-                                }) {
-                                    Text(stringResource(R.string.action_apply))
-                                }
-                                TextButton(onClick = { exportCandidate = p }) {
-                                    Text(stringResource(R.string.action_export))
-                                }
-                                TextButton(onClick = { controller.deletePreset(p) }) {
-                                    Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
-                                }
-                            }
+                            ExpressiveActionButtonGroup(
+                                items = listOf(
+                                    ExpressiveActionItem(
+                                        label = stringResource(R.string.action_apply),
+                                        style = ExpressiveButtonStyle.TONAL,
+                                        onClick = {
+                                            val mismatch = !p.isSchemaCompatible() ||
+                                                (p.deviceModel.isNotBlank() && currentDevice.isNotBlank() && !p.deviceModel.equals(currentDevice, true)) ||
+                                                (p.daxVersion.isNotBlank() && currentDax.isNotBlank() && !p.daxVersion.equals(currentDax, true))
+                                            if (mismatch) {
+                                                importPreview = p
+                                            } else {
+                                                controller.applyPreset(p)
+                                            }
+                                        }
+                                    ),
+                                    ExpressiveActionItem(
+                                        label = stringResource(R.string.action_export),
+                                        style = ExpressiveButtonStyle.OUTLINED,
+                                        onClick = { exportCandidate = p }
+                                    ),
+                                    ExpressiveActionItem(
+                                        label = stringResource(R.string.action_delete),
+                                        style = ExpressiveButtonStyle.OUTLINED_ERROR,
+                                        isDestructive = true,
+                                        onClick = { controller.deletePreset(p) }
+                                    )
+                                ),
+                                height = 38.dp,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            )
                         }
                     }
                 }
@@ -384,25 +397,22 @@ private fun PresetExportDialog(
                     currentDevice = currentDevice,
                     currentDax = currentDax
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    FilledTonalButton(
-                        onClick = onCopyJson,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(stringResource(R.string.action_copy_json))
-                    }
-                    Button(
-                        onClick = onSaveFile,
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(stringResource(R.string.preset_save_file))
-                    }
-                }
+                ExpressiveActionButtonGroup(
+                    items = listOf(
+                        ExpressiveActionItem(
+                            label = stringResource(R.string.action_copy_json),
+                            style = ExpressiveButtonStyle.TONAL,
+                            onClick = onCopyJson
+                        ),
+                        ExpressiveActionItem(
+                            label = stringResource(R.string.preset_save_file),
+                            style = ExpressiveButtonStyle.FILLED,
+                            onClick = onSaveFile
+                        )
+                    ),
+                    height = 42.dp,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
         },
         confirmButton = {},

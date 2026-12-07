@@ -1,6 +1,10 @@
 package com.daxtune.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -43,8 +48,10 @@ import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
 import com.daxtune.ui.components.DolbyRouteAndProfileSelector
+import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.ExpressiveSlider
+import com.daxtune.ui.components.rememberDaxHaptics
 import kotlin.math.roundToInt
 
 private enum class TunerSection { EQ, IEQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
@@ -65,6 +72,7 @@ fun TunerScreen(controller: DaxTuneController) {
         return
     }
 
+    val haptics = rememberDaxHaptics()
     var section by remember { mutableStateOf(TunerSection.EQ) }
     var linkOptimizerChannels by remember { mutableStateOf(false) }
     var editRightChannel by remember { mutableStateOf(false) }
@@ -88,15 +96,15 @@ fun TunerScreen(controller: DaxTuneController) {
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            FilterChip(selected = section == TunerSection.EQ, onClick = { section = TunerSection.EQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_eq)) })
-            FilterChip(selected = section == TunerSection.IEQ, onClick = { section = TunerSection.IEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_ieq)) })
-            FilterChip(selected = section == TunerSection.OPTIMIZER, onClick = { section = TunerSection.OPTIMIZER }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_optimizer)) })
-            FilterChip(selected = section == TunerSection.BASS, onClick = { section = TunerSection.BASS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_bass)) })
-            FilterChip(selected = section == TunerSection.DYNAMICS, onClick = { section = TunerSection.DYNAMICS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_dynamics)) })
+            FilterChip(selected = section == TunerSection.EQ, onClick = { haptics.click(); section = TunerSection.EQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_eq)) })
+            FilterChip(selected = section == TunerSection.IEQ, onClick = { haptics.click(); section = TunerSection.IEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_ieq)) })
+            FilterChip(selected = section == TunerSection.OPTIMIZER, onClick = { haptics.click(); section = TunerSection.OPTIMIZER }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_optimizer)) })
+            FilterChip(selected = section == TunerSection.BASS, onClick = { haptics.click(); section = TunerSection.BASS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_bass)) })
+            FilterChip(selected = section == TunerSection.DYNAMICS, onClick = { haptics.click(); section = TunerSection.DYNAMICS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_dynamics)) })
             if (controller.expertModeUnlocked) {
-                FilterChip(selected = section == TunerSection.REGULATOR, onClick = { section = TunerSection.REGULATOR }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_regulator)) })
+                FilterChip(selected = section == TunerSection.REGULATOR, onClick = { haptics.click(); section = TunerSection.REGULATOR }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_regulator)) })
             }
-            FilterChip(selected = section == TunerSection.PROPS, onClick = { section = TunerSection.PROPS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_props)) })
+            FilterChip(selected = section == TunerSection.PROPS, onClick = { haptics.click(); section = TunerSection.PROPS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_props)) })
         }
 
         if (section != TunerSection.PROPS) {
@@ -189,19 +197,18 @@ fun TunerScreen(controller: DaxTuneController) {
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                workDoc.ieqPresets.forEach { ieqP ->
-                                    FilterChip(
-                                        selected = ep.selectedIeqPresetId == ieqP.id,
-                                        onClick = { controller.updateProfileEndpointIeqPreset(selectedProfile.id, ep.endpointId, ieqP.id) },
-                                        shape = RoundedCornerShape(50),
-                                        label = { Text(ieqP.name.ifBlank { "#${ieqP.id}" }) }
-                                    )
-                                }
-                            }
+                            val activeIeqIdx = workDoc.ieqPresets.indexOfFirst { it.id == ep.selectedIeqPresetId }
+                            ExpressiveConnectedToggleGroup(
+                                options = workDoc.ieqPresets.map { ieqP ->
+                                    ieqP.name.ifBlank { "#${ieqP.id}" }.replaceFirstChar { it.uppercase() }
+                                },
+                                selectedIndex = activeIeqIdx,
+                                onSelected = { idx ->
+                                    val chosen = workDoc.ieqPresets.getOrNull(idx) ?: return@ExpressiveConnectedToggleGroup
+                                    controller.updateProfileEndpointIeqPreset(selectedProfile.id, ep.endpointId, chosen.id)
+                                },
+                                height = 40.dp
+                            )
                         }
                     }
                 }
@@ -239,18 +246,29 @@ fun TunerScreen(controller: DaxTuneController) {
                             checked = selectedTuning.getBool("audio-optimizer-enable"),
                             onChecked = { controller.updateTuningParam(selectedTuning.name, "audio-optimizer-enable", it.toString()) }
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = linkOptimizerChannels,
-                                onClick = { linkOptimizerChannels = !linkOptimizerChannels },
-                                shape = RoundedCornerShape(50),
-                                label = { Text(stringResource(R.string.link_lr_channels)) }
-                            )
-                            if (!linkOptimizerChannels) {
-                                FilterChip(selected = !editRightChannel, onClick = { editRightChannel = false }, shape = RoundedCornerShape(50), label = { Text("L") })
-                                FilterChip(selected = editRightChannel, onClick = { editRightChannel = true }, shape = RoundedCornerShape(50), label = { Text("R") })
-                            }
+                        val optModeIdx = when {
+                            linkOptimizerChannels -> 0
+                            !editRightChannel -> 1
+                            else -> 2
                         }
+                        ExpressiveConnectedToggleGroup(
+                            options = listOf(stringResource(R.string.link_lr_channels), "L", "R"),
+                            selectedIndex = optModeIdx,
+                            onSelected = { idx ->
+                                when (idx) {
+                                    0 -> linkOptimizerChannels = true
+                                    1 -> {
+                                        linkOptimizerChannels = false
+                                        editRightChannel = false
+                                    }
+                                    else -> {
+                                        linkOptimizerChannels = false
+                                        editRightChannel = true
+                                    }
+                                }
+                            },
+                            height = 38.dp
+                        )
                         DspCurveCanvas(
                             title = "Audio Optimizer (${if (linkOptimizerChannels) "L+R" else if (editRightChannel) "R" else "L"})",
                             workingPoints = selectedTuning.optimizerBands.map {
@@ -1012,12 +1030,14 @@ private fun ExpressiveTunerCard(content: @Composable ColumnScope.() -> Unit) {
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CollapsibleTunerCard(
     title: String,
     initiallyExpanded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -1037,14 +1057,21 @@ private fun CollapsibleTunerCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                TextButton(onClick = { expanded = !expanded }) {
+                TextButton(onClick = {
+                    haptics.click()
+                    expanded = !expanded
+                }) {
                     Text(
                         if (expanded) stringResource(R.string.action_collapse)
                         else stringResource(R.string.action_expand)
                     )
                 }
             }
-            AnimatedVisibility(visible = expanded) {
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+            ) {
                 Column(
                     modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1057,13 +1084,20 @@ private fun CollapsibleTunerCard(
 
 @Composable
 private fun BoolParamRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+    val haptics = rememberDaxHaptics()
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChecked)
+        Switch(
+            checked = checked,
+            onCheckedChange = {
+                haptics.toggle(it)
+                onChecked(it)
+            }
+        )
     }
 }
 

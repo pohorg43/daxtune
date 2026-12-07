@@ -48,6 +48,9 @@ class DaxTuneController(context: Context) {
     var autoFollowRoute by mutableStateOf(prefs.getBoolean("auto_follow_route", true))
         private set
 
+    var hapticFeedbackEnabled by mutableStateOf(prefs.getBoolean("haptic_feedback", true))
+        private set
+
     var isLoading by mutableStateOf(true)
         private set
     var errorMessage by mutableStateOf<String?>(null)
@@ -140,6 +143,11 @@ class DaxTuneController(context: Context) {
     fun updateLivePreviewDefault(enabled: Boolean) {
         livePreviewEnabled = enabled
         prefs.edit().putBoolean("live_preview_default", enabled).apply()
+    }
+
+    fun updateHapticFeedback(enabled: Boolean) {
+        hapticFeedbackEnabled = enabled
+        prefs.edit().putBoolean("haptic_feedback", enabled).apply()
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {

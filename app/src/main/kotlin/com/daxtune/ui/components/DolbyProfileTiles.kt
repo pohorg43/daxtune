@@ -4,6 +4,10 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
@@ -12,6 +16,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,13 +30,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -126,7 +133,7 @@ private fun formatTuningDisplayName(tuning: DaxTuning): String {
  * Compact ColorOS-inspired + Material 3 Expressive Route, Tuning & 2x2 Native Dolby Profile Tile selector.
  * Replaces sprawling raw chip rows with a clean 2-row selector card + visual profile tiles.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DolbyRouteAndProfileSelector(
     selectedEndpoint: String,
@@ -139,6 +146,7 @@ fun DolbyRouteAndProfileSelector(
     onSelectProfile: (DaxProfile) -> Unit,
     onSelectTuning: (String) -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     var showProfileTiles by remember { mutableStateOf(true) }
     var showTuningSheet by remember { mutableStateOf(false) }
 
@@ -162,13 +170,13 @@ fun DolbyRouteAndProfileSelector(
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         ) {
             Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // Row 1: Output Device (Speaker / Headphones segmented pill)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                // Row 1: Output Device (M3 Expressive Connected Toggle Button Group)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
                         Text(
                             text = stringResource(R.string.tuner_output_device),
                             style = MaterialTheme.typography.titleSmall,
@@ -180,28 +188,31 @@ fun DolbyRouteAndProfileSelector(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RouteSegmentPill(
-                            label = stringResource(R.string.endpoint_speaker),
-                            selected = selectedEndpoint == "speaker",
-                            onClick = { onSelectEndpoint("speaker") }
-                        )
-                        RouteSegmentPill(
-                            label = stringResource(R.string.endpoint_headphone),
-                            selected = selectedEndpoint == "headphone",
-                            onClick = { onSelectEndpoint("headphone") }
-                        )
-                    }
+                    ExpressiveConnectedToggleGroup(
+                        options = listOf(
+                            stringResource(R.string.endpoint_speaker),
+                            stringResource(R.string.endpoint_headphone)
+                        ),
+                        selectedIndex = if (selectedEndpoint == "headphone") 1 else 0,
+                        onSelected = { idx ->
+                            onSelectEndpoint(if (idx == 1) "headphone" else "speaker")
+                        },
+                        height = 38.dp,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    )
                 }
 
-                // Row 2: Tuning selector row (opens sleek ModalBottomSheet)
+                // Row 2: Tuning selector row (opens sleek ModalBottomSheet with Predictive Back)
                 if (matchingTunings.isNotEmpty()) {
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(14.dp))
-                            .clickable(enabled = matchingTunings.size > 1) { showTuningSheet = true }
+                            .clickable(enabled = matchingTunings.size > 1) {
+                                haptics.click()
+                                showTuningSheet = true
+                            }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -257,7 +268,10 @@ fun DolbyRouteAndProfileSelector(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontWeight = FontWeight.SemiBold
             )
-            TextButton(onClick = { showProfileTiles = !showProfileTiles }) {
+            TextButton(onClick = {
+                haptics.click()
+                showProfileTiles = !showProfileTiles
+            }) {
                 Text(
                     if (showProfileTiles) stringResource(R.string.action_collapse)
                     else stringResource(R.string.action_expand)
@@ -265,7 +279,11 @@ fun DolbyRouteAndProfileSelector(
             }
         }
 
-        AnimatedVisibility(visible = showProfileTiles) {
+        AnimatedVisibility(
+            visible = showProfileTiles,
+            enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+            exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+        ) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 defaultProfiles.chunked(2).forEach { rowProfiles ->
                     Row(
@@ -276,7 +294,10 @@ fun DolbyRouteAndProfileSelector(
                             DolbyProfileTileCard(
                                 profile = profile,
                                 selected = profile.id == selectedProfileId,
-                                onClick = { onSelectProfile(profile) },
+                                onClick = {
+                                    haptics.click()
+                                    onSelectProfile(profile)
+                                },
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -289,9 +310,12 @@ fun DolbyRouteAndProfileSelector(
         }
     }
 
-    // Modal Bottom Sheet for picking exact tuning cleanly (always expanded so 3 speaker tunings never clip to 1!)
+    // Modal Bottom Sheet with native M3 Predictive Back scaling & accented "Active" badge
     if (showTuningSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val sheetState = rememberBottomSheetState(
+            SheetValue.Hidden,
+            setOf(SheetValue.Hidden, SheetValue.Expanded)
+        )
         ModalBottomSheet(
             onDismissRequest = { showTuningSheet = false },
             sheetState = sheetState,
@@ -315,6 +339,7 @@ fun DolbyRouteAndProfileSelector(
                     val isSelected = tuning.name == selectedTuningName
                     Surface(
                         onClick = {
+                            haptics.click()
                             onSelectTuning(tuning.name)
                             showTuningSheet = false
                         },
@@ -325,52 +350,49 @@ fun DolbyRouteAndProfileSelector(
                         else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                            Text(
-                                text = formatTuningDisplayName(tuning),
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
-                                else MaterialTheme.colorScheme.onSurface
-                            )
-                            val ports = tuning.deviceRefs.map { it.endpointPort }.distinct().joinToString(", ")
-                            Text(
-                                text = if (ports.isNotBlank()) "${tuning.name}  •  $ports" else tuning.name,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
-                                else MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                                Text(
+                                    text = formatTuningDisplayName(tuning),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                    else MaterialTheme.colorScheme.onSurface
+                                )
+                                val ports = tuning.deviceRefs.map { it.endpointPort }.distinct().joinToString(", ")
+                                Text(
+                                    text = if (ports.isNotBlank()) "${tuning.name}  •  $ports" else tuning.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontFamily = FontFamily.Monospace,
+                                    color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            if (isSelected) {
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primary
+                                ) {
+                                    Text(
+                                        text = stringResource(R.string.tuning_badge_active),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun RouteSegmentPill(
-    label: String,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer
-        else MaterialTheme.colorScheme.surfaceContainerHigh,
-        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-        else null
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
-        )
     }
 }
 

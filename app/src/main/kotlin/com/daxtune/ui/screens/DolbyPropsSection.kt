@@ -38,8 +38,10 @@ import com.daxtune.core.root.DolbySystemProperty
 import com.daxtune.core.root.PropValueKind
 import com.daxtune.core.root.PropVerificationStatus
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.ExpressiveSlider
+import com.daxtune.ui.components.rememberDaxHaptics
 import kotlin.math.roundToInt
 
 @Composable
@@ -105,49 +107,16 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                     }
                 }
 
-                // Directly clickable colored filter pills (Active vs Inactive)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Surface(
-                        onClick = { showInactive = false },
-                        shape = RoundedCornerShape(50),
-                        color = if (!showInactive) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = if (!showInactive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
-                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.props_verified_count, activeProps.size),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (!showInactive) FontWeight.Bold else FontWeight.Medium,
-                            color = if (!showInactive) MaterialTheme.colorScheme.onPrimaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-
-                    Surface(
-                        onClick = { showInactive = true },
-                        shape = RoundedCornerShape(50),
-                        color = if (showInactive) MaterialTheme.colorScheme.tertiaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        border = if (showInactive) BorderStroke(1.5.dp, MaterialTheme.colorScheme.tertiary)
-                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Text(
-                            text = stringResource(R.string.props_inactive_count, inactiveProps.size),
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (showInactive) FontWeight.Bold else FontWeight.Medium,
-                            color = if (showInactive) MaterialTheme.colorScheme.onTertiaryContainer
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                        )
-                    }
-                }
+                // Connected Toggle Button Group (Active vs Inactive)
+                ExpressiveConnectedToggleGroup(
+                    options = listOf(
+                        stringResource(R.string.props_verified_count, activeProps.size),
+                        stringResource(R.string.props_inactive_count, inactiveProps.size)
+                    ),
+                    selectedIndex = if (showInactive) 1 else 0,
+                    onSelected = { idx -> showInactive = idx == 1 },
+                    height = 42.dp
+                )
             }
         }
 
@@ -257,6 +226,7 @@ private fun DolbyPropCard(
     onDirectValueChange: (String) -> Unit,
     onTapStringEdit: () -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     val isInactive = prop.status == PropVerificationStatus.UNVERIFIED_PLACEBO
     val isBoolFlag = !isInactive && !prop.isReadOnly &&
         (prop.valueKind == PropValueKind.BOOL_ZERO_ONE || prop.valueKind == PropValueKind.BOOL_TRUE_FALSE)
@@ -293,6 +263,7 @@ private fun DolbyPropCard(
                         Switch(
                             checked = boolChecked,
                             onCheckedChange = { enabled ->
+                                haptics.toggle(enabled)
                                 val nextVal = if (prop.valueKind == PropValueKind.BOOL_TRUE_FALSE) {
                                     if (enabled) "true" else "false"
                                 } else {

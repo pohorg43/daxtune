@@ -1,5 +1,6 @@
 package com.daxtune.ui.charts
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -18,14 +19,18 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import com.daxtune.ui.components.ExpressiveSlider
 import androidx.compose.material3.TextButton
+import com.daxtune.ui.components.ExpressiveActionButtonGroup
+import com.daxtune.ui.components.ExpressiveActionItem
+import com.daxtune.ui.components.ExpressiveButtonStyle
+import com.daxtune.ui.components.ExpressiveSlider
+import com.daxtune.ui.components.rememberDaxHaptics
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -72,6 +77,7 @@ data class CurvePoint(
  *   (and unlocked). Swiping empty space scrolls the page smoothly.
  * - Crisp circular Reset (counter-clockwise arrow) and Lock buttons in the header.
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DspCurveCanvas(
     title: String,
@@ -87,11 +93,20 @@ fun DspCurveCanvas(
 ) {
     if (workingPoints.isEmpty()) return
 
+    val haptics = rememberDaxHaptics()
     var selectedIndex by remember(workingPoints.size) { mutableIntStateOf(0) }
     var isLocked by remember { mutableStateOf(false) }
+    var isDraggingNode by remember { mutableStateOf(false) }
     val safeIndex = selectedIndex.coerceIn(0, workingPoints.lastIndex)
     val selectedPoint = workingPoints[safeIndex]
     val baseSelectedPoint = basePoints.getOrNull(safeIndex)
+
+    // Spring-animated node glow & size while actively dragging a point
+    val activeNodeScale by animateFloatAsState(
+        targetValue = if (isDraggingNode) 1.32f else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "curveNodeSpring"
+    )
 
     // Keep latest lambdas/state without restarting pointerInput mid-drag!
     val latestPoints by rememberUpdatedState(workingPoints)
@@ -100,6 +115,7 @@ fun DspCurveCanvas(
     val latestStepRaw by rememberUpdatedState(stepRaw)
     val latestLocked by rememberUpdatedState(isLocked)
     val latestOnChanged by rememberUpdatedState(onPointChanged)
+    val latestHaptics by rememberUpdatedState(haptics)
 
     val density = LocalDensity.current
     val hitRadiusPx = with(density) { 28.dp.toPx() }
@@ -165,7 +181,10 @@ fun DspCurveCanvas(
                     CircularChartIconButton(
                         active = false,
                         enabled = hasAnyChanges,
-                        onClick = onResetAll
+                        onClick = {
+                            haptics.reset()
+                            onResetAll()
+                        }
                     ) { iconColor ->
                         // Clean Material-style counter-clockwise reset arrow (↺)
                         Canvas(modifier = Modifier.size(18.dp)) {
@@ -196,7 +215,11 @@ fun DspCurveCanvas(
                 CircularChartIconButton(
                     active = isLocked,
                     enabled = true,
-                    onClick = { isLocked = !isLocked }
+                    onClick = {
+                        val next = !isLocked
+                        haptics.toggle(next)
+                        isLocked = next
+                    }
                 ) { iconColor ->
                     Canvas(modifier = Modifier.size(18.dp)) {
                         val w = size.width
@@ -262,24 +285,31 @@ fun DspCurveCanvas(
                             val grabbedNode = !latestLocked && nearestDist <= hitRadiusPx
                             if (grabbedNode) {
                                 selectedIndex = nearestIdx
+                                isDraggingNode = true
+                                latestHaptics.click()
                                 down.consume()
                                 var lastSentRaw = pts[nearestIdx].rawValue
-                                while (true) {
-                                    val event = awaitPointerEvent()
-                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                    if (!change.pressed) break
-                                    change.consume()
-                                    val newRaw = yToRaw(
-                                        change.position.y,
-                                        latestMinRaw,
-                                        latestMaxRaw,
-                                        latestStepRaw,
-                                        h
-                                    )
-                                    if (newRaw != lastSentRaw) {
-                                        lastSentRaw = newRaw
-                                        latestOnChanged(nearestIdx, newRaw)
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                        if (!change.pressed) break
+                                        change.consume()
+                                        val newRaw = yToRaw(
+                                            change.position.y,
+                                            latestMinRaw,
+                                            latestMaxRaw,
+                                            latestStepRaw,
+                                            h
+                                        )
+                                        if (newRaw != lastSentRaw) {
+                                            lastSentRaw = newRaw
+                                            latestHaptics.tick()
+                                            latestOnChanged(nearestIdx, newRaw)
+                                        }
                                     }
+                                } finally {
+                                    isDraggingNode = false
                                 }
                             } else {
                                 // Empty area or locked: allow vertical page scrolling cleanly,
@@ -418,9 +448,9 @@ fun DspCurveCanvas(
                     val modified = basePoints.getOrNull(idx)?.rawValue != pt.rawValue
                     when {
                         isSelected -> {
-                            drawCircle(color = accentColor.copy(alpha = 0.25f), radius = 19f, center = Offset(x, y))
-                            drawCircle(color = surfaceColor, radius = 10.5f, center = Offset(x, y))
-                            drawCircle(color = accentColor, radius = 10.5f, center = Offset(x, y), style = Stroke(width = 4f))
+                            drawCircle(color = accentColor.copy(alpha = 0.25f), radius = 19f * activeNodeScale, center = Offset(x, y))
+                            drawCircle(color = surfaceColor, radius = 10.5f * activeNodeScale, center = Offset(x, y))
+                            drawCircle(color = accentColor, radius = 10.5f * activeNodeScale, center = Offset(x, y), style = Stroke(width = 4f))
                         }
                         modified -> {
                             drawCircle(color = surfaceColor, radius = 7.5f, center = Offset(x, y))
@@ -503,32 +533,36 @@ fun DspCurveCanvas(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        onPointChanged(safeIndex, (selectedPoint.rawValue - stepRaw).coerceIn(minRaw, maxRaw))
-                    },
-                    enabled = !isLocked,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Text("-0.5 dB", style = MaterialTheme.typography.labelMedium)
-                }
-                OutlinedButton(
-                    onClick = {
-                        onPointChanged(safeIndex, (selectedPoint.rawValue + stepRaw).coerceIn(minRaw, maxRaw))
-                    },
-                    enabled = !isLocked,
-                    shape = RoundedCornerShape(50),
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)
-                ) {
-                    Text("+0.5 dB", style = MaterialTheme.typography.labelMedium)
-                }
-            }
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = "-0.5 dB",
+                        style = ExpressiveButtonStyle.OUTLINED,
+                        enabled = !isLocked,
+                        onClick = {
+                            onPointChanged(safeIndex, (selectedPoint.rawValue - stepRaw).coerceIn(minRaw, maxRaw))
+                        }
+                    ),
+                    ExpressiveActionItem(
+                        label = "+0.5 dB",
+                        style = ExpressiveButtonStyle.OUTLINED,
+                        enabled = !isLocked,
+                        onClick = {
+                            onPointChanged(safeIndex, (selectedPoint.rawValue + stepRaw).coerceIn(minRaw, maxRaw))
+                        }
+                    )
+                ),
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.weight(1f)
+            )
             if (baseSelectedPoint != null && baseSelectedPoint.rawValue != selectedPoint.rawValue) {
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(6.dp))
                 TextButton(
-                    onClick = { onPointChanged(safeIndex, baseSelectedPoint.rawValue) },
+                    onClick = {
+                        haptics.reset()
+                        onPointChanged(safeIndex, baseSelectedPoint.rawValue)
+                    },
                     enabled = !isLocked,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
@@ -548,7 +582,10 @@ fun DspCurveCanvas(
                 val isMod = basePoints.getOrNull(idx)?.rawValue != pt.rawValue
                 FilterChip(
                     selected = idx == safeIndex,
-                    onClick = { selectedIndex = idx },
+                    onClick = {
+                        haptics.tick()
+                        selectedIndex = idx
+                    },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = accentColor.copy(alpha = 0.25f)

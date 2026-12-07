@@ -23,6 +23,8 @@
     <string name="settings_live_default_desc">Apply DSP adjustments immediately via AudioEffect DAP.</string>
     <string name="settings_auto_route">Auto-follow Audio Route</string>
     <string name="settings_auto_route_desc">Automatically switch tuning target when plugging headphones or Bluetooth.</string>
+    <string name="settings_haptics">Taptic Feedback</string>
+    <string name="settings_haptics_desc">Subtle haptic response on sliders, switches, and expressive buttons.</string>
     <string name="settings_safety">Safety &amp; Overlay</string>
     <string name="settings_about">About</string>
     <string name="settings_about_desc">Lightweight open-source Dolby DAX3 analyzer, live tuner, and systemless config manager.</string>
@@ -75,6 +77,7 @@
     <string name="tuner_active_tuning">Active Tuning</string>
     <string name="tuner_profile_tiles_title">Dolby Sound Profile</string>
     <string name="tuner_pick_tuning_title">Select Tuning</string>
+    <string name="tuning_badge_active">Active</string>
     <string name="profile_dynamic">Smart</string>
     <string name="profile_movie">Movie</string>
     <string name="profile_music">Music</string>

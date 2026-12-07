@@ -23,6 +23,8 @@
     <string name="settings_live_default_desc">Применять правки DSP мгновенно через AudioEffect DAP.</string>
     <string name="settings_auto_route">Автовыбор аудио-роута</string>
     <string name="settings_auto_route_desc">Автоматически переключать цель тюнинга при подключении наушников или Bluetooth.</string>
+    <string name="settings_haptics">Тактильный отклик (Taptic)</string>
+    <string name="settings_haptics_desc">Лёгкая вибрация при нажатии кнопок, переключателей и ползунков.</string>
     <string name="settings_safety">Безопасность и оверлей</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_about_desc">Лёгкий open-source анализатор, live-тюнер и системлесс-редактор конфигураций Dolby DAX3.</string>
@@ -75,6 +77,7 @@
     <string name="tuner_active_tuning">Активный тюнинг</string>
     <string name="tuner_profile_tiles_title">Профиль Dolby Atmos</string>
     <string name="tuner_pick_tuning_title">Выбор тюнинга</string>
+    <string name="tuning_badge_active">Активен</string>
     <string name="profile_dynamic">Умный режим</string>
     <string name="profile_movie">Кино</string>
     <string name="profile_music">Музыка</string>

@@ -2,8 +2,10 @@ package com.daxtune
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -26,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -34,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -41,17 +46,21 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
+import com.daxtune.ui.components.LocalHapticEnabled
+import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.screens.DashboardScreen
 import com.daxtune.ui.screens.PresetsScreen
 import com.daxtune.ui.screens.SettingsScreen
 import com.daxtune.ui.screens.TunerScreen
 import com.daxtune.ui.theme.DaxTuneTheme
+import kotlin.coroutines.cancellation.CancellationException
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -76,17 +85,36 @@ class MainActivity : ComponentActivity() {
                 themeMode = controller.themeMode,
                 useDynamicColor = controller.useDynamicColor
             ) {
-                DaxTuneRoot(controller)
+                CompositionLocalProvider(LocalHapticEnabled provides controller.hapticFeedbackEnabled) {
+                    DaxTuneRoot(controller)
+                }
             }
         }
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DaxTuneRoot(controller: DaxTuneController) {
     val snackbarHost = remember { SnackbarHostState() }
+    val haptics = rememberDaxHaptics()
     var currentTab by remember { mutableStateOf(MainTab.OVERVIEW) }
+    val backProgress = remember { Animatable(0f) }
+    val spatialSpring = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+
+    // Native Predictive Back gesture: smoothly scales current tab back to Overview
+    PredictiveBackHandler(enabled = currentTab != MainTab.OVERVIEW) { progressFlow ->
+        try {
+            progressFlow.collect { backEvent ->
+                backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
+            }
+            haptics.click()
+            currentTab = MainTab.OVERVIEW
+            backProgress.snapTo(0f)
+        } catch (_: CancellationException) {
+            backProgress.animateTo(0f, animationSpec = spatialSpring)
+        }
+    }
 
     LaunchedEffect(controller) { controller.refreshAll() }
 
@@ -128,7 +156,12 @@ private fun DaxTuneRoot(controller: DaxTuneController) {
                     val selected = currentTab == tab
                     NavigationBarItem(
                         selected = selected,
-                        onClick = { currentTab = tab },
+                        onClick = {
+                            if (!selected) {
+                                haptics.click()
+                                currentTab = tab
+                            }
+                        },
                         icon = { NavExpressiveIcon(tab, selected) },
                         label = {
                             Text(
@@ -141,10 +174,18 @@ private fun DaxTuneRoot(controller: DaxTuneController) {
             }
         }
     ) { innerPadding ->
+        val p = backProgress.value
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
+                .graphicsLayer {
+                    val s = 1f - p * 0.065f
+                    scaleX = s
+                    scaleY = s
+                    alpha = 1f - p * 0.14f
+                }
+                .then(if (p > 0.01f) Modifier.clip(RoundedCornerShape((p * 28f).dp)) else Modifier)
         ) {
             when {
                 controller.isLoading && controller.env == null -> {

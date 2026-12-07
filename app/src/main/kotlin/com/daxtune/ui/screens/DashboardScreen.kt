@@ -1,6 +1,10 @@
 package com.daxtune.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -18,6 +22,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -39,9 +44,15 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.root.ConfigSourceType
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.ExpressiveActionButtonGroup
+import com.daxtune.ui.components.ExpressiveActionItem
+import com.daxtune.ui.components.ExpressiveButtonStyle
+import com.daxtune.ui.components.rememberDaxHaptics
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DashboardScreen(controller: DaxTuneController) {
+    val haptics = rememberDaxHaptics()
     val env = controller.env
     val workDoc = controller.workingDocument
     val diffCount = controller.currentDiff.entries.size
@@ -160,41 +171,43 @@ fun DashboardScreen(controller: DaxTuneController) {
                     Switch(
                         checked = masterOn,
                         enabled = !controller.isTogglingDolby,
-                        onCheckedChange = { controller.toggleDolbyProcessing(it) }
+                        onCheckedChange = {
+                            haptics.toggle(it)
+                            controller.toggleDolbyProcessing(it)
+                        }
                     )
                 }
             }
         }
 
-        // Primary Expressive Pill Actions: hidden on clean first launch (shown when edits exist or module installed)
-        AnimatedVisibility(visible = diffCount > 0 || env?.daxTuneModuleInstalled == true) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = {
-                        if (env?.daxTuneModuleInstalled == true) {
-                            controller.commitSystemless()
-                        } else {
-                            showFirstModuleWarning = true
+        // Primary Expressive ButtonGroup Actions (horizontal stretch & squeeze feedback on press!)
+        AnimatedVisibility(
+            visible = diffCount > 0 || env?.daxTuneModuleInstalled == true,
+            enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+            exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+        ) {
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.action_commit),
+                        style = ExpressiveButtonStyle.FILLED,
+                        onClick = {
+                            if (env?.daxTuneModuleInstalled == true) {
+                                controller.commitSystemless()
+                            } else {
+                                showFirstModuleWarning = true
+                            }
                         }
-                    },
-                    shape = RoundedCornerShape(50),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Text(stringResource(R.string.action_commit), fontWeight = FontWeight.SemiBold)
-                }
-                OutlinedButton(
-                    onClick = { controller.panicRestoreLive() },
-                    shape = RoundedCornerShape(50),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                    modifier = Modifier.weight(1f).height(48.dp)
-                ) {
-                    Text(stringResource(R.string.action_panic_restore), fontWeight = FontWeight.SemiBold)
-                }
-            }
+                    ),
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.action_panic_restore),
+                        style = ExpressiveButtonStyle.OUTLINED_ERROR,
+                        isDestructive = true,
+                        onClick = { controller.panicRestoreLive() }
+                    )
+                ),
+                height = 48.dp
+            )
         }
 
         if (showFirstModuleWarning) {
@@ -286,7 +299,10 @@ fun DashboardScreen(controller: DaxTuneController) {
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold
                         )
-                        TextButton(onClick = { showDiagnostics = !showDiagnostics }) {
+                        TextButton(onClick = {
+                            haptics.click()
+                            showDiagnostics = !showDiagnostics
+                        }) {
                             Text(
                                 if (showDiagnostics) stringResource(R.string.action_collapse)
                                 else stringResource(R.string.action_expand)
@@ -297,7 +313,11 @@ fun DashboardScreen(controller: DaxTuneController) {
                     DiagLine(stringResource(R.string.diag_active_xml), env.activeXmlPath.ifBlank { "not found" })
                     DiagLine(stringResource(R.string.diag_xml_source), sourceLabel)
 
-                    AnimatedVisibility(visible = showDiagnostics) {
+                    AnimatedVisibility(
+                        visible = showDiagnostics,
+                        enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                        exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+                    ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider()
                             DiagLine("RootService", "UID=${env.rootUid}, PID=${env.rootPid} (${env.selinuxContext})")
@@ -337,8 +357,11 @@ fun DashboardScreen(controller: DaxTuneController) {
         }
 
         OutlinedButton(
-            onClick = { controller.refreshAll() },
-            shape = RoundedCornerShape(50),
+            onClick = {
+                haptics.click()
+                controller.refreshAll()
+            },
+            shapes = ButtonDefaults.shapes(),
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(stringResource(R.string.action_refresh))
