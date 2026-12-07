@@ -28,8 +28,14 @@
     <string name="settings_safety">Safety &amp; Overlay</string>
     <string name="settings_about">About</string>
     <string name="settings_about_desc">Lightweight open-source Dolby DAX3 analyzer, live tuner, and systemless config manager.</string>
-    <string name="overlay_active">Active</string>
+    <string name="overlay_active">Installed</string>
     <string name="overlay_inactive">Not installed</string>
+    <string name="bento_audio_output">Audio Output</string>
+    <string name="bento_profile_prefix">Profile: %1$s</string>
+    <string name="bento_module_title">DaxTune Module</string>
+    <string name="bento_live_only">Live Preview mode</string>
+    <string name="bento_up_to_date">No pending edits</string>
+    <string name="diag_hal_service">HAL Service</string>
 
     <string name="conflict_title">External Module Override Detected</string>
     <string name="conflict_body">Module \"%1$s\" (%2$s) overrode your committed DaxTune XML. Re-commit or adjust module load order.</string>

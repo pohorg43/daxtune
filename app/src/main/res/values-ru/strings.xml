@@ -28,8 +28,14 @@
     <string name="settings_safety">Безопасность и оверлей</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_about_desc">Лёгкий open-source анализатор, live-тюнер и системлесс-редактор конфигураций Dolby DAX3.</string>
-    <string name="overlay_active">Активен</string>
+    <string name="overlay_active">Установлен</string>
     <string name="overlay_inactive">Не установлен</string>
+    <string name="bento_audio_output">Вывод звука</string>
+    <string name="bento_profile_prefix">Профиль: %1$s</string>
+    <string name="bento_module_title">Модуль DaxTune</string>
+    <string name="bento_live_only">Режим Live Preview</string>
+    <string name="bento_up_to_date">Изменений нет</string>
+    <string name="diag_hal_service">HAL-сервис</string>
 
     <string name="conflict_title">Обнаружено перекрытие сторонним модулем</string>
     <string name="conflict_body">Модуль «%1$s» (%2$s) перекрыл ваш коммит DaxTune. Перепримените оверлей или проверьте порядок модулей.</string>

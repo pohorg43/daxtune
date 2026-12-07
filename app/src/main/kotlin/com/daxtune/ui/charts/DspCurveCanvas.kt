@@ -1,6 +1,8 @@
 package com.daxtune.ui.charts
 
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -103,10 +105,27 @@ fun DspCurveCanvas(
 
     // Spring-animated node glow & size while actively dragging a point
     val activeNodeScale by animateFloatAsState(
-        targetValue = if (isDraggingNode) 1.32f else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        targetValue = if (isDraggingNode) 1.38f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "curveNodeSpring"
     )
+    // Spring-gliding highlight pill when switching between frequency bands
+    val animatedSelIndex by animateFloatAsState(
+        targetValue = safeIndex.toFloat(),
+        animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
+        label = "curveBandPillSpring"
+    )
+    // Spring-animated band heights so tapping -0.5/+0.5 dB, sliding, or Reset makes the curve dance smoothly
+    val animatedRawValues = workingPoints.mapIndexed { idx, pt ->
+        animateFloatAsState(
+            targetValue = pt.rawValue.toFloat(),
+            animationSpec = spring(
+                dampingRatio = if (isDraggingNode && idx == safeIndex) 0.78f else 0.66f,
+                stiffness = if (isDraggingNode && idx == safeIndex) 750f else 500f
+            ),
+            label = "curveBandY_$idx"
+        ).value
+    }
 
     // Keep latest lambdas/state without restarting pointerInput mid-drag!
     val latestPoints by rememberUpdatedState(workingPoints)
@@ -134,12 +153,15 @@ fun DspCurveCanvas(
         return pad + (idx.toFloat() / (count - 1).toFloat()) * (width - pad * 2f)
     }
 
-    fun rawToY(raw: Int, minR: Int, maxR: Int, height: Float): Float {
+    fun rawToYFloat(raw: Float, minR: Int, maxR: Int, height: Float): Float {
         val pad = 22f
         val span = (maxR - minR).coerceAtLeast(16)
-        val norm = ((raw - minR).toFloat() / span.toFloat()).coerceIn(0f, 1f)
+        val norm = ((raw - minR) / span.toFloat()).coerceIn(0f, 1f)
         return height - pad - norm * (height - pad * 2f)
     }
+
+    fun rawToY(raw: Int, minR: Int, maxR: Int, height: Float): Float =
+        rawToYFloat(raw.toFloat(), minR, maxR, height)
 
     fun yToRaw(y: Float, minR: Int, maxR: Int, stepR: Int, height: Float): Int {
         val pad = 22f
@@ -370,8 +392,8 @@ fun DspCurveCanvas(
                     tick += 96
                 }
 
-                // Vertical pill highlight behind selected band
-                val selX = indexToX(safeIndex, count, w)
+                // Vertical pill highlight behind selected band (glides smoothly with spring physics!)
+                val selX = if (count <= 1) w / 2f else 22f + (animatedSelIndex / (count - 1).toFloat()) * (w - 44f)
                 val pillWidth = ((w - 44f) / count.coerceAtLeast(1)).coerceIn(26f, 44f)
                 drawRoundRect(
                     color = accentColor.copy(alpha = 0.15f),
@@ -403,21 +425,21 @@ fun DspCurveCanvas(
                     )
                 }
 
-                // Active smooth curve + soft vertical gradient fill
+                // Active smooth curve + soft vertical gradient fill (driven by spring-animated Y!)
                 if (count >= 2) {
                     val linePath = Path()
                     val fillPath = Path()
                     val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
-                    workingPoints.forEachIndexed { idx, pt ->
+                    workingPoints.indices.forEach { idx ->
                         val x = indexToX(idx, count, w)
-                        val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
+                        val y = rawToYFloat(animatedRawValues[idx], minRaw, maxRaw, h)
                         if (idx == 0) {
                             linePath.moveTo(x, y)
                             fillPath.moveTo(x, zeroY)
                             fillPath.lineTo(x, y)
                         } else {
                             val px = indexToX(idx - 1, count, w)
-                            val py = rawToY(workingPoints[idx - 1].rawValue, minRaw, maxRaw, h)
+                            val py = rawToYFloat(animatedRawValues[idx - 1], minRaw, maxRaw, h)
                             val midX = (px + x) / 2f
                             linePath.cubicTo(midX, py, midX, y, x, y)
                             fillPath.cubicTo(midX, py, midX, y, x, y)
@@ -443,7 +465,7 @@ fun DspCurveCanvas(
                 // Band nodes
                 workingPoints.forEachIndexed { idx, pt ->
                     val x = indexToX(idx, count, w)
-                    val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
+                    val y = rawToYFloat(animatedRawValues[idx], minRaw, maxRaw, h)
                     val isSelected = idx == safeIndex
                     val modified = basePoints.getOrNull(idx)?.rawValue != pt.rawValue
                     when {
@@ -525,6 +547,7 @@ fun DspCurveCanvas(
             },
             enabled = !isLocked,
             valueRange = minRaw.toFloat()..maxRaw.toFloat(),
+            steps = ((maxRaw - minRaw) / stepRaw - 1).coerceAtLeast(0),
             modifier = Modifier.fillMaxWidth()
         )
 
