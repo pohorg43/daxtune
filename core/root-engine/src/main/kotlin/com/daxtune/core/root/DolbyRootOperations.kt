@@ -28,16 +28,15 @@ object DolbyRootOperations {
         "/system/etc/dolby"
     )
 
-    fun probeEnvironment(backupDir: File): DolbyDeviceEnvironment {
+    fun probeEnvironment(backupDir: File, liveDapVersion: String = ""): DolbyDeviceEnvironment {
         val uid = Os.getuid()
         val pid = Process.myPid()
         val selinux = runCatching {
             File("/proc/self/attr/current").readText().trim('\u0000', '\n', ' ')
         }.getOrDefault("unknown")
 
-        val daxVersion = getSystemProperty("ro.vendor.dolby.dax.version")
+        val oemPropVersion = getSystemProperty("ro.vendor.dolby.dax.version")
             .ifBlank { getSystemProperty("vendor.audio.dolby.dax.version") }
-            .ifBlank { "unknown" }
 
         val halInfo = detectHalService()
         val activeXmlPath = findActiveDaxXml() ?: ""
@@ -46,6 +45,19 @@ object DolbyRootOperations {
         val dbFile = File(SQLITE_DB_PATH)
         val dbSizeKb = if (dbFile.exists()) dbFile.length() / 1024L else 0L
         val dbMeta = readSqliteMetadata(dbFile)
+
+        val (xmlFmtParsed, xmlToolVersion) = readXmlHeaderVersions(activeXmlPath)
+        val xmlFormatVersion = xmlFmtParsed.ifBlank { dbMeta.xmlVersion }
+        val loadedLibs = findLoadedDolbyLibraries()
+        val customBinaryModId = detectCustomDolbyBinaryMod(loadedLibs)
+        val resolvedDapCore = liveDapVersion.ifBlank { extractDapCoreVersionFromLoadedLib(loadedLibs) }
+        val dapCoreClean = formatDapCoreVersion(resolvedDapCore)
+        val runtimeDaxVersion = buildList {
+            if (dapCoreClean.isNotBlank()) add(dapCoreClean)
+            if (xmlFormatVersion.isNotBlank()) add("XML $xmlFormatVersion")
+        }.joinToString(" · ").ifBlank {
+            oemPropVersion.ifBlank { "unknown" }
+        }
 
         val externalMod = if (activeXmlPath.isNotEmpty()) {
             detectExternalModInfo(activeXmlPath)
@@ -68,7 +80,7 @@ object DolbyRootOperations {
             rootUid = uid,
             rootPid = pid,
             selinuxContext = selinux,
-            daxVersion = daxVersion,
+            daxVersion = runtimeDaxVersion,
             halInfo = halInfo,
             activeXmlPath = activeXmlPath,
             spatializerXmlPath = spatializerPath,
@@ -79,7 +91,12 @@ object DolbyRootOperations {
             dapEnabled = dbMeta.dapEnabled,
             externalMod = externalMod,
             goldenBackupExists = goldenExists,
-            daxTuneModuleInstalled = moduleInstalled
+            daxTuneModuleInstalled = moduleInstalled,
+            dapCoreVersion = resolvedDapCore,
+            xmlFormatVersion = xmlFormatVersion,
+            xmlToolVersion = xmlToolVersion,
+            oemPropVersion = oemPropVersion,
+            customBinaryModId = customBinaryModId
         )
     }
 
@@ -556,7 +573,12 @@ object DolbyRootOperations {
         return null
     }
 
-    private data class SqliteMeta(val signatureMd5: String, val profileId: Int, val dapEnabled: Boolean)
+    private data class SqliteMeta(
+        val signatureMd5: String,
+        val profileId: Int,
+        val dapEnabled: Boolean,
+        val xmlVersion: String = ""
+    )
 
     private fun readSqliteMetadata(dbFile: File): SqliteMeta {
         if (!dbFile.exists()) return SqliteMeta("", -1, false)
@@ -572,10 +594,151 @@ object DolbyRootOperations {
                 SqliteMeta(
                     signatureMd5 = map["signature"].orEmpty(),
                     profileId = map["Profile"]?.toIntOrNull() ?: -1,
-                    dapEnabled = map["State"].equals("true", ignoreCase = true) || map["State"] == "1"
+                    dapEnabled = map["State"].equals("true", ignoreCase = true) || map["State"] == "1",
+                    xmlVersion = map["version"].orEmpty()
                 )
             }
         }.getOrDefault(SqliteMeta("", -1, false))
+    }
+
+    private fun formatDapCoreVersion(raw: String): String {
+        val s = raw.trim()
+        if (s.isEmpty()) return ""
+        val m = Regex("^(DAP\\d+)v([A-Za-z])(.*)$").find(s)
+        if (m != null) {
+            return "${m.groupValues[1]} ${m.groupValues[2]}${m.groupValues[3]}".trim()
+        }
+        val mNum = Regex("^(DAP\\d+)v(\\d.*)$").find(s)
+        if (mNum != null) {
+            return "${mNum.groupValues[1]} v${mNum.groupValues[2]}".trim()
+        }
+        return s
+    }
+
+    private fun readXmlHeaderVersions(xmlPath: String): Pair<String, String> {
+        if (xmlPath.isBlank()) return "" to ""
+        return runCatching {
+            val file = File(xmlPath)
+            if (!file.isFile) return "" to ""
+            val buf = ByteArray(4096)
+            val n = file.inputStream().use { it.read(buf) }
+            if (n <= 0) return "" to ""
+            val head = String(buf, 0, n, Charsets.UTF_8)
+            fun parseTag(tag: String): String {
+                val tagRegex = Regex("<$tag\\b([^>]*)>")
+                val attrs = tagRegex.find(head)?.groupValues?.get(1) ?: return ""
+                val maj = Regex("major\\s*=\\s*\"([^\"]+)\"").find(attrs)?.groupValues?.get(1) ?: return ""
+                val min = Regex("minor\\s*=\\s*\"([^\"]+)\"").find(attrs)?.groupValues?.get(1) ?: "0"
+                val mnt = Regex("maintenance\\s*=\\s*\"([^\"]+)\"").find(attrs)?.groupValues?.get(1) ?: "0"
+                return "$maj.$min.$mnt"
+            }
+            parseTag("format_version") to parseTag("tool_version")
+        }.getOrDefault("" to "")
+    }
+
+    private data class LoadedDolbyLibs(val paths: Set<String>, val samplePid: Int?)
+
+    private fun findLoadedDolbyLibraries(): LoadedDolbyLibs {
+        return runCatching {
+            val loadedLibs = linkedSetOf<String>()
+            val procDir = File("/proc")
+            val pids = procDir.listFiles()?.filter { it.isDirectory && it.name.all(Char::isDigit) }.orEmpty()
+            var targetMountPid: Int? = null
+            for (p in pids) {
+                val cmd = runCatching { File(p, "cmdline").readText() }.getOrDefault("")
+                if (!cmd.contains("audio") && !cmd.contains("dolby")) continue
+                val lines = runCatching { File(p, "maps").readLines() }.getOrDefault(emptyList())
+                for (line in lines) {
+                    val idx = line.indexOf('/')
+                    if (idx < 0) continue
+                    val path = line.substring(idx).trim()
+                    val name = path.substringAfterLast('/')
+                    if ((name.startsWith("libswdap") || name.startsWith("libdlbdsservice")) && name.endsWith(".so")) {
+                        loadedLibs += path
+                        if (targetMountPid == null) targetMountPid = p.name.toIntOrNull()
+                    }
+                }
+            }
+            LoadedDolbyLibs(loadedLibs, targetMountPid)
+        }.getOrDefault(LoadedDolbyLibs(emptySet(), null))
+    }
+
+    /**
+     * Fallback runtime core version reader directly from the live-mapped `libswdap*.so` binary
+     * when AudioEffect.getParameter(EFFECT_PARAM_VERSION) returns -ENOSYS (effect standby/inactive).
+     */
+    private fun extractDapCoreVersionFromLoadedLib(loaded: LoadedDolbyLibs): String {
+        val swdapPath = loaded.paths.firstOrNull { it.substringAfterLast('/').startsWith("libswdap") }
+            ?: return ""
+        return runCatching {
+            val bytes = File(swdapPath).readBytes()
+            val latin = String(bytes, Charsets.ISO_8859_1)
+            val prefix = when {
+                latin.contains("DAP3v\u0000") -> "DAP3v"
+                latin.contains("DAP2v\u0000") -> "DAP2v"
+                else -> "DAP2v"
+            }
+            val mobileMatch = Regex("\u0000(MOBILE v\\d+\\.\\d+(?:\\.\\d+)?)\u0000").find(latin)
+            if (mobileMatch != null) {
+                return "$prefix${mobileMatch.groupValues[1]}"
+            }
+            val genericMatch = Regex("\u0000(DAP\\d+v[A-Za-z0-9._ -]{2,20})\u0000").find(latin)
+            genericMatch?.groupValues?.get(1)?.trim().orEmpty()
+        }.getOrDefault("")
+    }
+
+    /**
+     * Checks whether loaded Dolby native libraries (libswdap*.so / libdlbdsservice*.so)
+     * were replaced by a custom Magisk/KSU module.
+     */
+    private fun detectCustomDolbyBinaryMod(loaded: LoadedDolbyLibs): String {
+        return runCatching {
+            val loadedLibs = loaded.paths
+            val targetMountPid = loaded.samplePid
+            if (loadedLibs.isEmpty()) return ""
+
+            // Signal 1: bind-mount directly from /data/adb/modules/<id>/
+            val mountLines = runCatching {
+                File(if (targetMountPid != null) "/proc/$targetMountPid/mountinfo" else "/proc/1/mountinfo").readLines()
+            }.getOrDefault(emptyList())
+            for (libPath in loadedLibs) {
+                for (ml in mountLines) {
+                    val parts = ml.split(" ")
+                    if (parts.size < 5) continue
+                    if (parts[4] == libPath) {
+                        val modId = extractModuleIdFromPath(parts[3])
+                        if (modId != "unknown" && modId != MODULE_ID) return modId
+                    }
+                }
+            }
+
+            // Signal 2: active module shipping an identical libswdap*/libdlbdsservice* binary (OverlayFS / NoMount)
+            val modulesRoot = File(MODULES_ROOT)
+            val modules = modulesRoot.listFiles()
+                ?.filter { it.isDirectory && it.name != MODULE_ID && !File(it, "disable").exists() }
+                .orEmpty()
+            if (modules.isEmpty()) return ""
+            for (libPath in loadedLibs) {
+                val activeFile = File(libPath)
+                if (!activeFile.isFile) continue
+                val activeLen = activeFile.length()
+                val activeName = activeFile.name
+                var activeSha: String? = null
+                for (mod in modules) {
+                    val candidates = mod.walkTopDown().maxDepth(6).filter {
+                        it.isFile && it.name == activeName && it.length() == activeLen
+                    }
+                    for (cand in candidates) {
+                        if (activeSha == null) activeSha = runCatching { sha256(activeFile.readBytes()) }.getOrNull()
+                        val candSha = runCatching { sha256(cand.readBytes()) }.getOrNull()
+                        if (activeSha != null && activeSha == candSha) {
+                            return mod.name
+                        }
+                    }
+                }
+            }
+            ""
+        }.getOrDefault("")
     }
 
     private fun getSystemProperty(key: String): String {

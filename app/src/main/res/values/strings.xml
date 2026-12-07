@@ -164,4 +164,10 @@
     <string name="saved_presets_empty">No saved presets yet.</string>
 
     <string name="inspector_env_title">Dolby Stack Diagnostics</string>
+    <string name="diag_dsp_core">DSP Core (live)</string>
+    <string name="diag_xml_format">XML Format</string>
+    <string name="diag_custom_binaries">Custom Dolby Binaries</string>
+    <string name="diag_rom_prop">ROM Prop (static)</string>
+    <string name="diag_rom_prop_ignored">ignored — custom binaries loaded</string>
+    <string name="badge_custom_dolby">Custom: %1$s</string>
 </resources>

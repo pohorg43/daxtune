@@ -36,6 +36,14 @@ class DapAudioEffectTransport {
         )
     }
 
+    private val getParamMethod by lazy {
+        AudioEffect::class.java.getMethod(
+            "getParameter",
+            ByteArray::class.java,
+            ByteArray::class.java
+        )
+    }
+
     @Synchronized
     fun sendParamPacket(packet: ByteArray): LiveApplyResult {
         var fx: AudioEffect? = null
@@ -84,6 +92,36 @@ class DapAudioEffectTransport {
     }
 
     @Synchronized
+    fun queryDapCoreVersion(): String {
+        var fx: AudioEffect? = null
+        return try {
+            fx = ctor.newInstance(
+                EFFECT_TYPE_DAP,
+                EFFECT_UUID_DAP,
+                0,
+                GLOBAL_SESSION_ID
+            )
+            val key = DapEffectPacketEncoder.int32ToLeBytes(EFFECT_PARAM_VERSION)
+            val out = ByteArray(64)
+            val rc = (getParamMethod.invoke(fx, key, out) as? Int) ?: -1
+            if (rc > 0) {
+                val limit = rc.coerceAtMost(out.size)
+                var end = 0
+                while (end < limit && out[end] != 0.toByte()) end++
+                String(out, 0, end, Charsets.UTF_8)
+                    .filter { it.code in 0x20..0x7E }
+                    .trim()
+            } else {
+                ""
+            }
+        } catch (_: Throwable) {
+            ""
+        } finally {
+            runCatching { fx?.release() }
+        }
+    }
+
+    @Synchronized
     fun release() {
         // Ephemeral handles are released immediately after each transaction.
     }
@@ -95,6 +133,7 @@ class DapAudioEffectTransport {
         const val CONTROL_PRIORITY: Int = 10
 
         const val EFFECT_PARAM_SET_VALUES: Int = 0x00
+        const val EFFECT_PARAM_VERSION: Int = 0x03
         const val EFFECT_PARAM_SET_SELECTED_TUNING: Int = 0x04
         const val EFFECT_PARAM_SET_DAP_PARAM: Int = 0x05
         const val EFFECT_PARAM_SET_BYPASS: Int = 0x12

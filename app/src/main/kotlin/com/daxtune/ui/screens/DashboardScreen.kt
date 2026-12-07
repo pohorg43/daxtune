@@ -126,18 +126,41 @@ fun DashboardScreen(controller: DaxTuneController) {
                     }
                 }
                 if (env != null) {
-                    Surface(
-                        shape = RoundedCornerShape(50),
-                        color = heroContent.copy(alpha = 0.10f)
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = env.daxVersion,
-                            style = MaterialTheme.typography.labelMedium,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            color = heroContent,
-                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = heroContent.copy(alpha = 0.10f)
+                        ) {
+                            Text(
+                                text = env.daxVersion,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = heroContent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (env.customBinaryModId.isNotBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.tertiaryContainer
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.badge_custom_dolby, env.customBinaryModId),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -390,6 +413,28 @@ fun DashboardScreen(controller: DaxTuneController) {
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider()
+                            if (env.dapCoreVersion.isNotBlank()) {
+                                DiagLine(stringResource(R.string.diag_dsp_core), env.dapCoreVersion)
+                            }
+                            if (env.xmlFormatVersion.isNotBlank()) {
+                                val fmtText = if (env.xmlToolVersion.isNotBlank()) {
+                                    "${env.xmlFormatVersion} (Tool ${env.xmlToolVersion})"
+                                } else {
+                                    env.xmlFormatVersion
+                                }
+                                DiagLine(stringResource(R.string.diag_xml_format), fmtText)
+                            }
+                            if (env.customBinaryModId.isNotBlank()) {
+                                DiagLine(stringResource(R.string.diag_custom_binaries), env.customBinaryModId)
+                            }
+                            if (env.oemPropVersion.isNotBlank()) {
+                                val propText = if (env.customBinaryModId.isNotBlank()) {
+                                    "${env.oemPropVersion} (${stringResource(R.string.diag_rom_prop_ignored)})"
+                                } else {
+                                    env.oemPropVersion
+                                }
+                                DiagLine(stringResource(R.string.diag_rom_prop), propText)
+                            }
                             DiagLine(stringResource(R.string.diag_hal_service), env.halInfo)
                             DiagLine("RootService", "UID=${env.rootUid}, PID=${env.rootPid} (${env.selinuxContext})")
                             if (mod.isExternalMod && mod.sourcePath.isNotBlank()) {

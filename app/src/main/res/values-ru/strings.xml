@@ -164,4 +164,10 @@
     <string name="saved_presets_empty">Пресеты ещё не сохранены.</string>
 
     <string name="inspector_env_title">Диагностика стека Dolby</string>
+    <string name="diag_dsp_core">DSP-ядро (live)</string>
+    <string name="diag_xml_format">Формат XML</string>
+    <string name="diag_custom_binaries">Кастомные бинарники Dolby</string>
+    <string name="diag_rom_prop">Проп прошивки (static)</string>
+    <string name="diag_rom_prop_ignored">игнорируется — загружена кастомная сборка</string>
+    <string name="badge_custom_dolby">Кастом: %1$s</string>
 </resources>

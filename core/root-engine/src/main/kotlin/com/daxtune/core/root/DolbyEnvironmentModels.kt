@@ -41,7 +41,12 @@ data class DolbyDeviceEnvironment(
     val dapEnabled: Boolean,
     val externalMod: ExternalModInfo,
     val goldenBackupExists: Boolean,
-    val daxTuneModuleInstalled: Boolean
+    val daxTuneModuleInstalled: Boolean,
+    val dapCoreVersion: String = "",
+    val xmlFormatVersion: String = "",
+    val xmlToolVersion: String = "",
+    val oemPropVersion: String = "",
+    val customBinaryModId: String = ""
 )
 
 data class LiveApplyResult(

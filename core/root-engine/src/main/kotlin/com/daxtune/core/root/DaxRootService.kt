@@ -49,13 +49,19 @@ class DaxRootService : RootService() {
         return when (what) {
             MSG_PROBE_DEVICE -> {
                 val backupDir = File(req.getString(KEY_BACKUP_DIR, "/data/local/tmp/daxtune_backup"))
-                val env = DolbyRootOperations.probeEnvironment(backupDir)
+                val liveDapVer = effectTransport.queryDapCoreVersion()
+                val env = DolbyRootOperations.probeEnvironment(backupDir, liveDapVer)
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
                     putInt(KEY_UID, env.rootUid)
                     putInt(KEY_PID, env.rootPid)
                     putString(KEY_SELINUX, env.selinuxContext)
                     putString(KEY_DAX_VERSION, env.daxVersion)
+                    putString(KEY_DAP_CORE_VERSION, env.dapCoreVersion)
+                    putString(KEY_XML_FORMAT_VERSION, env.xmlFormatVersion)
+                    putString(KEY_XML_TOOL_VERSION, env.xmlToolVersion)
+                    putString(KEY_OEM_PROP_VERSION, env.oemPropVersion)
+                    putString(KEY_CUSTOM_BIN_MOD, env.customBinaryModId)
                     putString(KEY_HAL_INFO, env.halInfo)
                     putString(KEY_XML_PATH, env.activeXmlPath)
                     putString(KEY_SPATIALIZER_PATH, env.spatializerXmlPath)
@@ -213,6 +219,11 @@ class DaxRootService : RootService() {
         const val KEY_PID = "pid"
         const val KEY_SELINUX = "selinux"
         const val KEY_DAX_VERSION = "dax_version"
+        const val KEY_DAP_CORE_VERSION = "dap_core_version"
+        const val KEY_XML_FORMAT_VERSION = "xml_format_version"
+        const val KEY_XML_TOOL_VERSION = "xml_tool_version"
+        const val KEY_OEM_PROP_VERSION = "oem_prop_version"
+        const val KEY_CUSTOM_BIN_MOD = "custom_bin_mod"
         const val KEY_HAL_INFO = "hal_info"
         const val KEY_XML_PATH = "xml_path"
         const val KEY_SPATIALIZER_PATH = "spatializer_path"

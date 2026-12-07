@@ -134,7 +134,12 @@ class DaxRootClient(private val context: Context) {
                         lastCommittedSha256 = b.getString(DaxRootService.KEY_LAST_COMMIT_SHA, "")
                     ),
                     goldenBackupExists = b.getBoolean(DaxRootService.KEY_GOLDEN_EXISTS, false),
-                    daxTuneModuleInstalled = b.getBoolean(DaxRootService.KEY_MODULE_INSTALLED, false)
+                    daxTuneModuleInstalled = b.getBoolean(DaxRootService.KEY_MODULE_INSTALLED, false),
+                    dapCoreVersion = b.getString(DaxRootService.KEY_DAP_CORE_VERSION, ""),
+                    xmlFormatVersion = b.getString(DaxRootService.KEY_XML_FORMAT_VERSION, ""),
+                    xmlToolVersion = b.getString(DaxRootService.KEY_XML_TOOL_VERSION, ""),
+                    oemPropVersion = b.getString(DaxRootService.KEY_OEM_PROP_VERSION, ""),
+                    customBinaryModId = b.getString(DaxRootService.KEY_CUSTOM_BIN_MOD, "")
                 )
             })
         }
