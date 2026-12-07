@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -46,6 +47,7 @@ fun DashboardScreen(controller: DaxTuneController) {
     val workDoc = controller.workingDocument
     val diffCount = controller.currentDiff.entries.size
     var showDiagnostics by remember { mutableStateOf(false) }
+    var showFirstModuleWarning by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -114,13 +116,19 @@ fun DashboardScreen(controller: DaxTuneController) {
             }
         }
 
-        // Primary Expressive Pill Actions: Commit & Panic Restore
+        // Primary Expressive Pill Actions: Apply & Reset
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Button(
-                onClick = { controller.commitSystemless() },
+                onClick = {
+                    if (env?.daxTuneModuleInstalled == true) {
+                        controller.commitSystemless()
+                    } else {
+                        showFirstModuleWarning = true
+                    }
+                },
                 enabled = diffCount > 0 || env?.daxTuneModuleInstalled == true,
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.weight(1f).height(48.dp)
@@ -136,6 +144,41 @@ fun DashboardScreen(controller: DaxTuneController) {
             ) {
                 Text(stringResource(R.string.action_panic_restore), fontWeight = FontWeight.SemiBold)
             }
+        }
+
+        if (showFirstModuleWarning) {
+            AlertDialog(
+                onDismissRequest = { showFirstModuleWarning = false },
+                shape = RoundedCornerShape(28.dp),
+                title = {
+                    Text(
+                        text = stringResource(R.string.commit_module_dialog_title),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        text = stringResource(R.string.commit_module_dialog_body),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showFirstModuleWarning = false
+                            controller.commitSystemless()
+                        },
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(stringResource(R.string.commit_module_dialog_confirm))
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showFirstModuleWarning = false }) {
+                        Text(stringResource(R.string.action_cancel))
+                    }
+                }
+            )
         }
 
         // Conflict Alert if another module overrode DaxTune's commit

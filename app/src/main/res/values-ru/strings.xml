@@ -38,12 +38,16 @@
     <string name="golden_backup_ready">Golden Stock Бэкап: защищён</string>
     <string name="golden_backup_pending">Golden Stock Бэкап: создание…</string>
 
-    <string name="action_commit">Применить (Модуль)</string>
-    <string name="action_panic_restore">Сброс (Panic)</string>
+    <string name="action_commit">Применить</string>
+    <string name="action_panic_restore">Сбросить</string>
+    <string name="commit_module_dialog_title">Установить системлесс-модуль?</string>
+    <string name="commit_module_dialog_body">Чтобы правки Dolby DAX сохранились после перезагрузки, DaxTune установит системлесс-модуль «zz_daxtune_overlay» в /data/adb/modules/. Системные разделы не затрагиваются, а модуль можно удалить в любой момент в Настройках. После установки потребуется перезагрузка.</string>
+    <string name="commit_module_dialog_confirm">Установить и применить</string>
     <string name="action_refresh">Обновить</string>
     <string name="action_save">Сохранить</string>
     <string name="action_import">Импорт</string>
     <string name="action_apply">Применить</string>
+    <string name="action_edit">Изменить</string>
     <string name="action_delete">Удалить</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_copy_json">Копировать JSON</string>
@@ -60,13 +64,44 @@
     <string name="endpoint_speaker">Динамик</string>
     <string name="endpoint_headphone">Наушники / BT</string>
     <string name="cat_eq">Эквалайзер</string>
-    <string name="cat_optimizer">АЧХ (Optimizer)</string>
+    <string name="cat_optimizer">Оптимайзер</string>
     <string name="cat_bass">Бас и объём</string>
     <string name="cat_dynamics">Динамика</string>
-    <string name="cat_regulator">Защита (Regulator)</string>
+    <string name="cat_regulator">Регулятор</string>
+    <string name="cat_props">Пропы</string>
     <string name="link_lr_channels">Связать L+R</string>
     <string name="chart_selected_band">Выбранная полоса</string>
     <string name="regulator_warning_banner">АППАРАТНЫЙ РИСК: пороги защиты динамика</string>
+
+    <string name="tuner_ieq_preset">Пресет IEQ</string>
+    <string name="tuner_ieq_curve">Кривая IEQ (20 полос)</string>
+    <string name="tuner_section_mbdrc">Bass MBDRC (8 полос DRC)</string>
+    <string name="tuner_section_vb_advanced">Расширенный Virtual Bass</string>
+    <string name="tuner_section_virtualizer">Surround и Виртуализатор</string>
+    <string name="tuner_section_hearing">Защита слуха</string>
+    <string name="tuner_section_mi">Media Intelligence (MI)</string>
+    <string name="tuner_section_sibilance">Сибилянты и Stress</string>
+
+    <string name="props_title">Пропы Dolby (ELF-проверка)</string>
+    <string name="props_subtitle">Анализ AArch64 ELF (ADRP+ADD) отличает реальные флаги, читаемые бинарниками прошивки, от плацебо в getprop.</string>
+    <string name="props_verified_count">Реальных: %1$d</string>
+    <string name="props_placebo_count">Плацебо: %1$d</string>
+    <string name="props_scan">Сканировать</string>
+    <string name="props_scanning">Анализ бинарников Dolby…</string>
+    <string name="props_tab_audio">Аудио / DAP</string>
+    <string name="props_tab_vision">Видео / ID</string>
+    <string name="props_tab_placebo">Плацебо (getprop)</string>
+    <string name="props_badge_verified">ELF ADRP+ADD Подтверждён</string>
+    <string name="props_badge_binary">Найден в ELF</string>
+    <string name="props_badge_placebo">НЕТ В БИНАРНИКАХ</string>
+    <string name="props_badge_ro">ro.* (ребут)</string>
+    <string name="props_edit_title">Изменить свойство</string>
+    <string name="props_value_label">Значение (пусто — сбросить)</string>
+    <string name="props_persist_label">Сохранить в zz_daxtune_overlay/system.prop</string>
+    <string name="props_persist_module_hint">Создаст или обновит system.prop в модуле DaxTune для сохранения после перезагрузки.</string>
+    <string name="props_empty_tab">В этой категории свойств не найдено.</string>
+    <string name="props_placebo_notice">Эти свойства присутствуют в getprop (из build.prop или сторонних модулей), но НИ ОДИН бинарник Dolby на устройстве их не читает.</string>
+    <string name="props_unset">не задано</string>
 
     <string name="preset_save_title">Сохранить пресет</string>
     <string name="preset_name_hint">Название пресета</string>

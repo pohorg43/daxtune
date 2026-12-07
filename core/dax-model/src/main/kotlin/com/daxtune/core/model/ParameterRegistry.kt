@@ -35,6 +35,15 @@ object ParameterRegistry {
     val FOURCC_AOBS = DaxScale.fourccLe("aobs")
     val FOURCC_ARBS = DaxScale.fourccLe("arbs")
     val FOURCC_VBHG = DaxScale.fourccLe("vbhg")
+    val FOURCC_BMDT = DaxScale.fourccLe("bmdt")
+    val FOURCC_RSSA = DaxScale.fourccLe("rssa")
+    val FOURCC_VBCT = DaxScale.fourccLe("vbct")
+    val FOURCC_VBHM = DaxScale.fourccLe("vbhm")
+    val FOURCC_VBHB = DaxScale.fourccLe("vbhb")
+    val FOURCC_VBSF = DaxScale.fourccLe("vbsf")
+    val FOURCC_VBMF = DaxScale.fourccLe("vbmf")
+    val FOURCC_VBMX = DaxScale.fourccLe("vbmx")
+    val FOURCC_ARSA = DaxScale.fourccLe("arsa")
 
     val specs: List<ParameterSpec> = listOf(
         // === EQUALIZER ===
@@ -86,6 +95,15 @@ object ParameterRegistry {
             hardMin = -480, hardMax = 480,      // -30..+30 dB
             standardMin = -192, standardMax = 256, // -12..+16 dB
             step = 8
+        ),
+        ParameterSpec(
+            xmlTag = "complex-equalizer-enable",
+            fourcc = 0, // XML-managed via ComplexEqualizerTranslator
+            scope = ParamScope.TUNING,
+            category = ParamCategory.EQUALIZER,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            hardMin = 0, hardMax = 1
         ),
 
         // === AUDIO OPTIMIZER ===
@@ -198,6 +216,115 @@ object ParameterRegistry {
             hardMin = -3, hardMax = 0
         ),
         ParameterSpec(
+            xmlTag = "virtual-bass-rolloff-gain",
+            fourcc = DaxScale.fourccLe("vbrg"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.SIXTEENTH_DB,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -480, hardMax = 0,
+            step = 8
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-blend-linear-gain",
+            fourcc = DaxScale.fourccLe("vbbg"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -32, hardMax = 32
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-process-enable",
+            fourcc = 0, // Translated by VirtualBassTranslator in libdlbdsservice_sp.so
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-src-freqs",
+            fourcc = FOURCC_VBSF,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 30, hardMax = 270
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-mix-freqs",
+            fourcc = FOURCC_VBMF,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 938
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-mix-frequency",
+            fourcc = FOURCC_VBMX,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1500
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-subgains",
+            fourcc = FOURCC_VBHG,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -480, hardMax = 96
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-harmgains",
+            fourcc = FOURCC_VBHM,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -2080, hardMax = 480
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-hybgains",
+            fourcc = FOURCC_VBHB,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -480, hardMax = 480
+        ),
+        ParameterSpec(
+            xmlTag = "virtual-bass-compressor-tuning",
+            fourcc = FOURCC_VBCT,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -1600, hardMax = 1000
+        ),
+        ParameterSpec(
+            xmlTag = "bass-mbdrc-enable",
+            fourcc = DaxScale.fourccLe("bmde"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "bass-mbdrc-tuning",
+            fourcc = FOURCC_BMDT,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -2080, hardMax = 1000
+        ),
+        ParameterSpec(
             xmlTag = "surround-decoder-enable",
             fourcc = DaxScale.fourccLe("ngon"),
             scope = ParamScope.PROFILE_ENDPOINT,
@@ -205,6 +332,15 @@ object ParameterRegistry {
             unit = ParamUnit.BOOLEAN,
             safetyTier = SafetyTier.STANDARD,
             hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "surround-decoder-diffuse-relocating-to-front-amount",
+            fourcc = DaxScale.fourccLe("sdfa"),
+            scope = ParamScope.PROFILE,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 8
         ),
         ParameterSpec(
             xmlTag = "surround-boost",
@@ -217,6 +353,24 @@ object ParameterRegistry {
             step = 8
         ),
         ParameterSpec(
+            xmlTag = "virtualizer-enable",
+            fourcc = 0, // XML-managed via VirtualizerTranslator
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "virtualizer-start-band",
+            fourcc = DaxScale.fourccLe("svsb"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 18
+        ),
+        ParameterSpec(
             xmlTag = "headphone-virtualizer-mode",
             fourcc = DaxScale.fourccLe("hvm"),
             scope = ParamScope.PROFILE,
@@ -226,6 +380,24 @@ object ParameterRegistry {
             hardMin = 0, hardMax = 2
         ),
         ParameterSpec(
+            xmlTag = "headphone-virtualizer-steerer-source-distance",
+            fourcc = DaxScale.fourccLe("vssd"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 4, hardMax = 64
+        ),
+        ParameterSpec(
+            xmlTag = "advanced-headphone-virtualizer-lr-angle",
+            fourcc = DaxScale.fourccLe("hlra"),
+            scope = ParamScope.PROFILE,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.DEGREES,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 90
+        ),
+        ParameterSpec(
             xmlTag = "speaker-virtualizer-mode",
             fourcc = DaxScale.fourccLe("svm"),
             scope = ParamScope.TUNING,
@@ -233,6 +405,51 @@ object ParameterRegistry {
             unit = ParamUnit.ENUM_INDEX,
             safetyTier = SafetyTier.STANDARD,
             hardMin = 0, hardMax = 2
+        ),
+        ParameterSpec(
+            xmlTag = "height-filter-mode",
+            fourcc = DaxScale.fourccLe("dhfm"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.ENUM_INDEX,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 3
+        ),
+        ParameterSpec(
+            xmlTag = "advanced-speaker-virtualizer-start-bin",
+            fourcc = DaxScale.fourccLe("avsb"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 76
+        ),
+        ParameterSpec(
+            xmlTag = "virtualizer-front-speaker-angle",
+            fourcc = DaxScale.fourccLe("dfsa"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.DEGREES,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 30
+        ),
+        ParameterSpec(
+            xmlTag = "virtualizer-height-speaker-angle",
+            fourcc = DaxScale.fourccLe("dhsa"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.DEGREES,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 30
+        ),
+        ParameterSpec(
+            xmlTag = "virtualizer-surround-speaker-angle",
+            fourcc = DaxScale.fourccLe("dsa"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.BASS_AND_VIRTUALIZER,
+            unit = ParamUnit.DEGREES,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 30
         ),
 
         // === VOLUME & DYNAMICS ===
@@ -313,6 +530,24 @@ object ParameterRegistry {
             hardMin = 0, hardMax = 16
         ),
         ParameterSpec(
+            xmlTag = "dialog-enhancer-ducking",
+            fourcc = DaxScale.fourccLe("ded"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 16
+        ),
+        ParameterSpec(
+            xmlTag = "volume-leveler-compressor-enable",
+            fourcc = DaxScale.fourccLe("dvlc"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
             xmlTag = "volmax-boost",
             fourcc = DaxScale.fourccLe("vmb"),
             scope = ParamScope.PROFILE_ENDPOINT,
@@ -333,6 +568,81 @@ object ParameterRegistry {
             hardMin = 0, hardMax = 192,
             standardMin = 0, standardMax = 96,
             step = 8
+        ),
+        ParameterSpec(
+            xmlTag = "peak-value",
+            fourcc = DaxScale.fourccLe("dplp"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 1, hardMax = 256
+        ),
+        ParameterSpec(
+            xmlTag = "reverb-suppression-enable",
+            fourcc = DaxScale.fourccLe("rvse"),
+            scope = ParamScope.PROFILE,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "reverb-suppression-amount",
+            fourcc = DaxScale.fourccLe("rvsa"),
+            scope = ParamScope.PROFILE,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 16
+        ),
+        ParameterSpec(
+            xmlTag = "hearing-protection-enable",
+            fourcc = DaxScale.fourccLe("hpon"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "hearing-protection-rms-averaging-time-win-len",
+            fourcc = DaxScale.fourccLe("hptw"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.INTEGER,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 1, hardMax = 30
+        ),
+        ParameterSpec(
+            xmlTag = "hearing-protection-rms-attenuation-target",
+            fourcc = DaxScale.fourccLe("hpat"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.SIXTEENTH_DB,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = -1280, hardMax = 0,
+            step = 16
+        ),
+        ParameterSpec(
+            xmlTag = "hearing-protection-attenuation-attack-time",
+            fourcc = DaxScale.fourccLe("hpaa"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.MILLISECONDS,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 6000,
+            step = 10
+        ),
+        ParameterSpec(
+            xmlTag = "hearing-protection-attenuation-release-time",
+            fourcc = DaxScale.fourccLe("hpar"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
+            unit = ParamUnit.MILLISECONDS,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 6000,
+            step = 10
         ),
 
         // === REGULATOR / HARDWARE PROTECTION (EXPERT ONLY) ===
@@ -394,12 +704,39 @@ object ParameterRegistry {
         ),
         ParameterSpec(
             xmlTag = "regulator-stress-amount",
-            fourcc = DaxScale.fourccLe("arsa"),
+            fourcc = FOURCC_ARSA,
             scope = ParamScope.TUNING,
             category = ParamCategory.REGULATOR_PROTECTION,
-            unit = ParamUnit.INTEGER,
+            unit = ParamUnit.INT_ARRAY,
             safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
-            hardMin = 0, hardMax = 16
+            hardMin = 0, hardMax = 288
+        ),
+        ParameterSpec(
+            xmlTag = "regulator-sibilance-suppress-enable",
+            fourcc = DaxScale.fourccLe("rsse"),
+            scope = ParamScope.TUNING,
+            category = ParamCategory.REGULATOR_PROTECTION,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "regulator-sibilance-suppress-amounts-left",
+            fourcc = FOURCC_RSSA,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.REGULATOR_PROTECTION,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            hardMin = -560, hardMax = 0
+        ),
+        ParameterSpec(
+            xmlTag = "regulator-sibilance-suppress-amounts-right",
+            fourcc = FOURCC_RSSA,
+            scope = ParamScope.TUNING,
+            category = ParamCategory.REGULATOR_PROTECTION,
+            unit = ParamUnit.INT_ARRAY,
+            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            hardMin = -560, hardMax = 0
         ),
 
         // === MEDIA INTELLIGENCE ===
@@ -438,11 +775,29 @@ object ParameterRegistry {
             unit = ParamUnit.BOOLEAN,
             safetyTier = SafetyTier.STANDARD,
             hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "mi-adaptive-virtualizer-steering-enable",
+            fourcc = DaxScale.fourccLe("mave"),
+            scope = ParamScope.PROFILE,
+            category = ParamCategory.MEDIA_INTELLIGENCE,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
+        ),
+        ParameterSpec(
+            xmlTag = "mi-virtualizer-binaural-steering-enable",
+            fourcc = DaxScale.fourccLe("mvbe"),
+            scope = ParamScope.PROFILE_ENDPOINT,
+            category = ParamCategory.MEDIA_INTELLIGENCE,
+            unit = ParamUnit.BOOLEAN,
+            safetyTier = SafetyTier.STANDARD,
+            hardMin = 0, hardMax = 1
         )
     )
 
     private val byTag: Map<String, ParameterSpec> = specs.associateBy { it.xmlTag }
-    private val byFourcc: Map<Int, ParameterSpec> = specs.associateBy { it.fourcc }
+    private val byFourcc: Map<Int, ParameterSpec> = specs.filter { it.fourcc != 0 }.associateBy { it.fourcc }
 
     fun findByTag(xmlTag: String): ParameterSpec? = byTag[xmlTag]
 

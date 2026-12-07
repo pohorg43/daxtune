@@ -127,6 +127,26 @@ object DapEffectPacketEncoder {
     fun encodeScalar(audioDevice: Int, fourccId: Int, value: Int): ParamCommand =
         ParamCommand(audioDevice, fourccId, intArrayOf(value))
 
+    fun encodeIntArray(audioDevice: Int, fourccId: Int, values: IntArray): ParamCommand =
+        ParamCommand(audioDevice, fourccId, values)
+
+    /** `bmdt`: 80 flat ints (8 bands x 10 ints) verified at libswdap_sp.so @ 0x13b528. */
+    fun encodeBassMbdrcTuning(audioDevice: Int, bands: List<BassMbdrcBand>): ParamCommand =
+        ParamCommand(audioDevice, ParameterRegistry.FOURCC_BMDT, BassMbdrcBand.toWireIntArray(bands))
+
+    /** `rssa`: [nCh=2, nBands=6, left[0..5], right[0..5]] verified at libswdap_sp.so @ 0x13cb94. */
+    fun encodeSibilanceAmounts(audioDevice: Int, left: List<Int>, right: List<Int>): ParamCommand {
+        val n = 6
+        val arr = IntArray(2 + 2 * n)
+        arr[0] = 2
+        arr[1] = n
+        for (i in 0 until n) {
+            arr[2 + i] = left.getOrElse(i) { 0 }
+            arr[2 + n + i] = right.getOrElse(i) { 0 }
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_RSSA, arr)
+    }
+
     fun endpointTypeToAudioDevices(endpointType: String): List<Int> = when (endpointType.lowercase()) {
         "speaker", "internal_speaker" -> listOf(
             AUDIO_DEVICE_OUT_DEFAULT,

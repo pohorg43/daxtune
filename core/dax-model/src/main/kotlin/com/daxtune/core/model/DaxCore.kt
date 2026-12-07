@@ -48,6 +48,8 @@ enum class ParamUnit {
     /** Fixed-point 1/16 octave (e.g. bass-enhancer-width). */
     SIXTEENTH_OCTAVE,
     DB_PER_OCTAVE,
+    MILLISECONDS,
+    DEGREES,
     BOOLEAN,
     ENUM_INDEX,
     INTEGER,

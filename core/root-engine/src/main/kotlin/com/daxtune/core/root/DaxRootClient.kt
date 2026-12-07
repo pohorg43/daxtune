@@ -218,6 +218,67 @@ class DaxRootClient(private val context: Context) {
         }
     }
 
+    fun scanDolbyProperties(onResult: (Result<List<DolbySystemProperty>>) -> Unit) {
+        sendRequest(DaxRootService.MSG_SCAN_DOLBY_PROPS, Bundle()) { res ->
+            onResult(res.mapCatching { b ->
+                if (!b.getBoolean(DaxRootService.KEY_OK, false)) {
+                    error(b.getString(DaxRootService.KEY_MESSAGE, "Property scan failed"))
+                }
+                val names = b.getStringArrayList(DaxRootService.KEY_PROP_NAMES).orEmpty()
+                val values = b.getStringArrayList(DaxRootService.KEY_PROP_VALUES).orEmpty()
+                val persisted = b.getStringArrayList(DaxRootService.KEY_PROP_PERSISTED).orEmpty()
+                val statuses = b.getStringArrayList(DaxRootService.KEY_PROP_STATUSES).orEmpty()
+                val subsystems = b.getStringArrayList(DaxRootService.KEY_PROP_SUBSYSTEMS).orEmpty()
+                val binaries = b.getStringArrayList(DaxRootService.KEY_PROP_BINARIES).orEmpty()
+                val notes = b.getStringArrayList(DaxRootService.KEY_PROP_NOTES).orEmpty()
+
+                List(names.size) { i ->
+                    val name = names[i]
+                    val status = runCatching {
+                        PropVerificationStatus.valueOf(statuses.getOrElse(i) { "UNVERIFIED_PLACEBO" })
+                    }.getOrDefault(PropVerificationStatus.UNVERIFIED_PLACEBO)
+                    val sub = runCatching {
+                        PropSubsystem.valueOf(subsystems.getOrElse(i) { "UNKNOWN" })
+                    }.getOrDefault(PropSubsystem.UNKNOWN)
+                    val bins = binaries.getOrElse(i) { "" }
+                        .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                    DolbySystemProperty(
+                        name = name,
+                        currentValue = values.getOrElse(i) { "" },
+                        persistedValue = persisted.getOrElse(i) { "" },
+                        status = status,
+                        subsystem = sub,
+                        verifiedBinaries = bins,
+                        isReadOnly = name.startsWith("ro."),
+                        note = notes.getOrElse(i) { "" }
+                    )
+                }
+            })
+        }
+    }
+
+    fun setDolbyProperty(
+        key: String,
+        value: String,
+        persistToModule: Boolean,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val req = Bundle().apply {
+            putString(DaxRootService.KEY_PROP_KEY, key)
+            putString(DaxRootService.KEY_PROP_VAL, value)
+            putBoolean(DaxRootService.KEY_PROP_PERSIST_FLAG, persistToModule)
+        }
+        sendRequest(DaxRootService.MSG_SET_DOLBY_PROP, req) { res ->
+            onResult(res.mapCatching { b ->
+                val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
+                if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)
+                msg
+            })
+        }
+    }
+
     fun getBackupDir(): File = backupDir
 
     fun release() {

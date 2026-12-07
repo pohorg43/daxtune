@@ -33,6 +33,82 @@ data class RegulatorBand(
     val isolatedBand: Boolean
 )
 
+/**
+ * Single band of Dolby Bass MBDRC (`bass-mbdrc-tuning`, FourCC `bmdt`),
+ * decoded directly from `dap_cpdp_bass_mbdrc_tuning_set` (8 bands x 10 ints = 80 ints).
+ */
+data class BassMbdrcBand(
+    val enabled: Boolean,
+    /** Noise gate / knee 1 threshold (1/16 dB, -2080..0). */
+    val thresh1Raw: Int,
+    /** Low-level gain (1/16 dB, -2080..480). */
+    val gainLowRaw: Int,
+    /** Boost knee threshold (1/16 dB, -2080..0, >= thresh1). */
+    val thresh2Raw: Int,
+    /** Cut knee threshold (1/16 dB, -2080..0, >= thresh2). */
+    val thresh3Raw: Int,
+    /** Limiter knee threshold (1/16 dB, -2080..0, >= thresh3). */
+    val thresh4Raw: Int,
+    /** High-level gain (1/16 dB, -2080..480). */
+    val gainHighRaw: Int,
+    /** Attack time in ms (1..1000). */
+    val attackMs: Int,
+    /** Release time in ms (1..1000). */
+    val releaseMs: Int,
+    /** Post-band makeup/output gain (1/16 dB, -2080..480). */
+    val postGainRaw: Int
+) {
+    fun toIntList(): List<Int> {
+        val t1 = thresh1Raw.coerceIn(-2080, 0)
+        val t2 = thresh2Raw.coerceIn(t1, 0)
+        val t3 = thresh3Raw.coerceIn(t2, 0)
+        val t4 = thresh4Raw.coerceIn(t3, 0)
+        return listOf(
+            if (enabled) 1 else 0,
+            t1,
+            gainLowRaw.coerceIn(-2080, 480),
+            t2,
+            t3,
+            t4,
+            gainHighRaw.coerceIn(-2080, 480),
+            attackMs.coerceIn(1, 1000),
+            releaseMs.coerceIn(1, 1000),
+            postGainRaw.coerceIn(-2080, 480)
+        )
+    }
+
+    companion object {
+        const val BAND_COUNT = 8
+        const val FIELDS_PER_BAND = 10
+
+        fun parseAll(csv: String): List<BassMbdrcBand> {
+            val vals = csv.split(",").mapNotNull { it.trim().toIntOrNull() }
+            if (vals.size < BAND_COUNT * FIELDS_PER_BAND) return emptyList()
+            return List(BAND_COUNT) { b ->
+                val o = b * FIELDS_PER_BAND
+                BassMbdrcBand(
+                    enabled = vals[o] != 0,
+                    thresh1Raw = vals[o + 1],
+                    gainLowRaw = vals[o + 2],
+                    thresh2Raw = vals[o + 3],
+                    thresh3Raw = vals[o + 4],
+                    thresh4Raw = vals[o + 5],
+                    gainHighRaw = vals[o + 6],
+                    attackMs = vals[o + 7],
+                    releaseMs = vals[o + 8],
+                    postGainRaw = vals[o + 9]
+                )
+            }
+        }
+
+        fun serializeAll(bands: List<BassMbdrcBand>): String =
+            bands.flatMap { it.toIntList() }.joinToString(",")
+
+        fun toWireIntArray(bands: List<BassMbdrcBand>): IntArray =
+            bands.flatMap { it.toIntList() }.toIntArray()
+    }
+}
+
 data class IeqPreset(
     val id: Int,
     val name: String,
@@ -101,6 +177,25 @@ data class DaxTuning(
 
     fun getInt(tag: String, default: Int = 0): Int =
         params[tag]?.value?.toIntOrNull() ?: default
+
+    fun getIntList(tag: String): List<Int> =
+        params[tag]?.value?.split(",")?.mapNotNull { it.trim().toIntOrNull() }.orEmpty()
+
+    fun getAttrInt(tag: String, attr: String, default: Int = 0): Int {
+        val entry = params[tag] ?: return default
+        entry.attributes[attr]?.toIntOrNull()?.let { return it }
+        // Fallback: parse "k=v,k2=v2" format from value string
+        for (part in entry.value.split(",")) {
+            val idx = part.indexOf('=')
+            if (idx > 0 && part.substring(0, idx).trim() == attr) {
+                part.substring(idx + 1).trim().toIntOrNull()?.let { return it }
+            }
+        }
+        return default
+    }
+
+    fun getBassMbdrcBands(): List<BassMbdrcBand> =
+        params["bass-mbdrc-tuning"]?.value?.let { BassMbdrcBand.parseAll(it) }.orEmpty()
 }
 
 data class DaxDocument(

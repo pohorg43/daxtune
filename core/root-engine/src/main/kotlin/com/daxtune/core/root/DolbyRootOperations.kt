@@ -18,6 +18,7 @@ object DolbyRootOperations {
     const val MODULES_ROOT = "/data/adb/modules"
     const val SQLITE_DB_PATH = "/data/vendor/dolby/dax_sqlite3.db"
     const val LAST_COMMIT_SHA_FILE = "$MODULE_DIR/.last_commit_sha256"
+    const val SYSTEM_PROP_FILE = "$MODULE_DIR/system.prop"
 
     private val xmlSearchDirs = listOf(
         "/odm/etc/dolby",
@@ -294,6 +295,103 @@ object DolbyRootOperations {
         } finally {
             runCatching { runShell("setprop vendor.dolby.dap.param.tee 0") }
         }
+    }
+
+    /**
+     * Scans native Dolby/audio ELF64 binaries (AArch64 ADRP+ADD verification) + live root getprop
+     * + persisted zz_daxtune_overlay/system.prop to separate genuine binary-read props from placebo.
+     */
+    fun scanDolbyProperties(): List<DolbySystemProperty> {
+        val liveProps = linkedMapOf<String, String>()
+        val raw = runShell("getprop")
+        val lineRegex = Regex("^\\[([^\\]]+)\\]: \\[(.*)\\]$")
+        for (line in raw.lines()) {
+            val m = lineRegex.matchEntire(line.trim()) ?: continue
+            liveProps[m.groupValues[1]] = m.groupValues[2]
+        }
+
+        val persistedProps = readPersistedSystemProps()
+        return DolbyElfPropScanner.scanDeviceProperties(liveProps, persistedProps)
+    }
+
+    /**
+     * Sets a Dolby system property live (setprop / resetprop) and optionally persists it
+     * in /data/adb/modules/zz_daxtune_overlay/system.prop.
+     */
+    fun setDolbyProperty(key: String, value: String, persistToModule: Boolean): Pair<Boolean, String> {
+        val cleanKey = key.trim()
+        val cleanVal = value.trim()
+        if (!cleanKey.matches(Regex("^[a-zA-Z0-9._-]{4,92}$"))) {
+            return false to "Invalid property key: $cleanKey"
+        }
+        if (cleanVal.any { it == '\n' || it == '\r' || it == '\u0000' || it == '\'' || it == '"' || it == '`' || it == '$' }) {
+            return false to "Unsupported characters in property value"
+        }
+
+        val hasResetprop = runShell("command -v resetprop 2>/dev/null").trim().isNotEmpty()
+        val isRo = cleanKey.startsWith("ro.")
+        val liveCmd = when {
+            cleanVal.isEmpty() && hasResetprop -> "resetprop --delete \"$cleanKey\" 2>&1"
+            cleanVal.isEmpty() -> "setprop \"$cleanKey\" \"\" 2>&1"
+            isRo && hasResetprop -> "resetprop \"$cleanKey\" \"$cleanVal\" 2>&1"
+            !isRo -> "setprop \"$cleanKey\" \"$cleanVal\" 2>&1"
+            else -> ""
+        }
+
+        val liveNote = if (liveCmd.isNotEmpty()) {
+            val out = runShell(liveCmd).trim()
+            if (out.isNotEmpty()) " ($out)" else ""
+        } else {
+            " (ro.* requires reboot)"
+        }
+
+        if (persistToModule) {
+            val modRoot = File(MODULE_DIR)
+            modRoot.mkdirs()
+            val modProp = File(modRoot, "module.prop")
+            if (!modProp.exists()) {
+                modProp.writeText(
+                    """
+                    id=$MODULE_ID
+                    name=DaxTune Dolby Overlay
+                    version=v1.0
+                    versionCode=1
+                    author=DaxTune
+                    description=Systemless Dolby DAX configuration overlay managed by DaxTune.
+                    """.trimIndent() + "\n"
+                )
+            }
+            val map = readPersistedSystemProps().toMutableMap()
+            if (cleanVal.isEmpty()) map.remove(cleanKey) else map[cleanKey] = cleanVal
+            val propFile = File(SYSTEM_PROP_FILE)
+            if (map.isEmpty()) {
+                propFile.delete()
+            } else {
+                val text = map.entries.joinToString("\n") { "${it.key}=${it.value}" } + "\n"
+                propFile.writeText(text)
+                runShell("chmod 0644 \"${propFile.absolutePath}\"")
+            }
+        }
+
+        val persistMsg = if (persistToModule) " + system.prop" else ""
+        return true to "$cleanKey=$cleanVal$persistMsg$liveNote"
+    }
+
+    private fun readPersistedSystemProps(): Map<String, String> {
+        val file = File(SYSTEM_PROP_FILE)
+        if (!file.isFile) return emptyMap()
+        val out = linkedMapOf<String, String>()
+        runCatching {
+            file.readLines().forEach { line ->
+                val trimmed = line.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) return@forEach
+                val idx = trimmed.indexOf('=')
+                if (idx > 0) {
+                    out[trimmed.substring(0, idx).trim()] = trimmed.substring(idx + 1).trim()
+                }
+            }
+        }
+        return out
     }
 
     /**

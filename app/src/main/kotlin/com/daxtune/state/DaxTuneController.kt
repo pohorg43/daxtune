@@ -10,6 +10,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.daxtune.core.model.BassMbdrcBand
 import com.daxtune.core.model.DapEffectPacketEncoder
 import com.daxtune.core.model.DaxDocument
 import com.daxtune.core.model.LosslessDax3XmlAdapter
@@ -19,6 +20,7 @@ import com.daxtune.core.model.SafetyTier
 import com.daxtune.core.model.SemanticPatch
 import com.daxtune.core.root.DaxRootClient
 import com.daxtune.core.root.DolbyDeviceEnvironment
+import com.daxtune.core.root.DolbySystemProperty
 import com.daxtune.core.root.TeeVerificationResult
 import com.daxtune.ui.theme.ThemeMode
 import java.io.File
@@ -82,6 +84,11 @@ class DaxTuneController(context: Context) {
     var teeResult by mutableStateOf<TeeVerificationResult?>(null)
         private set
     var isTeeRunning by mutableStateOf(false)
+        private set
+
+    var dolbyProps by mutableStateOf<List<DolbySystemProperty>>(emptyList())
+        private set
+    var isScanningProps by mutableStateOf(false)
         private set
 
     var savedPresets by mutableStateOf<List<SemanticPatch>>(emptyList())
@@ -357,7 +364,7 @@ class DaxTuneController(context: Context) {
         }
         workingDocument = doc.copy(tunings = updatedTunings)
 
-        if (livePreviewEnabled && spec != null) {
+        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val intVal = when {
                 finalValue.equals("true", true) -> 1
                 finalValue.equals("false", true) -> 0
@@ -366,6 +373,191 @@ class DaxTuneController(context: Context) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
             val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateTuningIntArrayParam(tuningName: String, xmlTag: String, values: List<Int>) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag(xmlTag)
+        if (spec?.safetyTier == SafetyTier.EXPERT_HARDWARE_RISK && !expertModeUnlocked) return
+
+        val clamped = values.map { v -> spec?.clampForTier(v, expertModeUnlocked) ?: v }
+        val csv = clamped.joinToString(",")
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map[xmlTag] = RawParamEntry(xmlTag, csv, mapOf("value" to csv))
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, clamped.toIntArray()) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateTuningAttrParam(
+        tuningName: String,
+        xmlTag: String,
+        attrs: Map<String, Int>,
+        wireOrderedValues: IntArray
+    ) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag(xmlTag)
+        if (spec?.safetyTier == SafetyTier.EXPERT_HARDWARE_RISK && !expertModeUnlocked) return
+
+        val strAttrs = attrs.mapValues { it.value.toString() }
+        val encodedVal = strAttrs.entries.joinToString(",") { "${it.key}=${it.value}" }
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map[xmlTag] = RawParamEntry(xmlTag, encodedVal, strAttrs)
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, wireOrderedValues) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateBassMbdrcBand(tuningName: String, bandIndex: Int, updatedBand: BassMbdrcBand) {
+        val doc = workingDocument ?: return
+        val tuning = doc.tunings.firstOrNull { it.name == tuningName } ?: return
+        val current = tuning.getBassMbdrcBands()
+        if (bandIndex !in current.indices) return
+        val newBands = current.mapIndexed { i, b -> if (i == bandIndex) updatedBand else b }
+        val csv = BassMbdrcBand.serializeAll(newBands)
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map["bass-mbdrc-tuning"] = RawParamEntry("bass-mbdrc-tuning", csv, mapOf("value" to csv))
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeBassMbdrcTuning(dev, newBands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateSibilanceAmounts(tuningName: String, left: List<Int>, right: List<Int>) {
+        if (!expertModeUnlocked) return
+        val doc = workingDocument ?: return
+        val clampedL = left.map { it.coerceIn(-560, 0) }
+        val clampedR = right.map { it.coerceIn(-560, 0) }
+        val csvL = clampedL.joinToString(",")
+        val csvR = clampedR.joinToString(",")
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map["regulator-sibilance-suppress-amounts-left"] =
+                    RawParamEntry("regulator-sibilance-suppress-amounts-left", csvL, mapOf("value" to csvL))
+                map["regulator-sibilance-suppress-amounts-right"] =
+                    RawParamEntry("regulator-sibilance-suppress-amounts-right", csvR, mapOf("value" to csvR))
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeSibilanceAmounts(dev, clampedL, clampedR) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateProfileParam(profileId: Int, xmlTag: String, rawValue: String) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag(xmlTag)
+        if (spec?.safetyTier == SafetyTier.EXPERT_HARDWARE_RISK && !expertModeUnlocked) return
+
+        val finalValue = rawValue.toIntOrNull()?.let { v ->
+            spec?.clampForTier(v, expertModeUnlocked)?.toString() ?: rawValue
+        } ?: rawValue
+
+        val updatedProfiles = doc.profiles.map { p ->
+            if (p.id != profileId) p else {
+                val params = p.params.toMutableMap()
+                params[xmlTag] = RawParamEntry(xmlTag, finalValue, mapOf("value" to finalValue))
+                p.copy(params = params)
+            }
+        }
+        workingDocument = doc.copy(profiles = updatedProfiles)
+
+        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
+            val intVal = when {
+                finalValue.equals("true", true) -> 1
+                finalValue.equals("false", true) -> 0
+                else -> finalValue.toIntOrNull() ?: return
+            }
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateProfileEndpointIeqPreset(profileId: Int, endpointId: String, ieqPresetId: Int) {
+        val doc = workingDocument ?: return
+        val updatedProfiles = doc.profiles.map { p ->
+            if (p.id != profileId) p else {
+                val eps = p.endpoints.toMutableMap()
+                val ep = eps[endpointId] ?: return@map p
+                eps[endpointId] = ep.copy(selectedIeqPresetId = ieqPresetId)
+                p.copy(endpoints = eps)
+            }
+        }
+        workingDocument = doc.copy(profiles = updatedProfiles)
+
+        if (livePreviewEnabled) {
+            val preset = doc.ieqPresets.firstOrNull { it.id == ieqPresetId } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, preset.bands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateIeqBand(presetId: Int, bandIndex: Int, rawGain: Int) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag("ieq-bands")
+        val clamped = spec?.clampForTier(rawGain, expertModeUnlocked) ?: rawGain
+        val updatedIeqs = doc.ieqPresets.map { g ->
+            if (g.id != presetId) g else g.copy(
+                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) b.copy(gainRaw = clamped) else b }
+            )
+        }
+        workingDocument = doc.copy(ieqPresets = updatedIeqs)
+
+        if (livePreviewEnabled) {
+            val preset = updatedIeqs.firstOrNull { it.id == presetId } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, preset.bands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun resetIeqPreset(presetId: Int) {
+        val base = baseDocument ?: return
+        val doc = workingDocument ?: return
+        val basePreset = base.ieqPresets.firstOrNull { it.id == presetId } ?: return
+        val updated = doc.ieqPresets.map { if (it.id == presetId) basePreset else it }
+        workingDocument = doc.copy(ieqPresets = updated)
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, basePreset.bands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -391,7 +583,7 @@ class DaxTuneController(context: Context) {
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
 
-        if (livePreviewEnabled && spec != null) {
+        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val intVal = when {
                 finalValue.equals("true", true) -> 1
                 finalValue.equals("false", true) -> 0
@@ -503,6 +695,28 @@ class DaxTuneController(context: Context) {
             isTeeRunning = false
             res.onSuccess { teeResult = it }
                 .onFailure { teeResult = TeeVerificationResult(false, emptyList(), emptyMap(), it.message ?: "error") }
+        }
+    }
+
+    fun scanDolbyProperties() {
+        if (isScanningProps) return
+        isScanningProps = true
+        rootClient.scanDolbyProperties { res ->
+            isScanningProps = false
+            res.onSuccess { dolbyProps = it }
+                .onFailure { statusBanner = "Prop scan error: ${it.message}" }
+        }
+    }
+
+    fun setDolbyProperty(key: String, value: String, persistToModule: Boolean) {
+        rootClient.setDolbyProperty(key, value, persistToModule) { res ->
+            res.onSuccess { msg ->
+                statusBanner = msg
+                scanDolbyProperties()
+                if (persistToModule) refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Prop error: ${err.message}"
+            }
         }
     }
 

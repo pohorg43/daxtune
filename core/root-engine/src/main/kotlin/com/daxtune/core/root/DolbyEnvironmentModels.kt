@@ -56,3 +56,30 @@ data class TeeVerificationResult(
     val parsedParams: Map<String, String>,
     val error: String = ""
 )
+
+enum class PropVerificationStatus {
+    /** Confirmed in ELF64 binary importing property_get* AND loaded by AArch64 ADRP+ADD / ADR instruction. */
+    VERIFIED_CODE_REF,
+    /** Present in ELF64 binary importing property_get* (indirect/table ref). */
+    VERIFIED_BINARY_STR,
+    /** Present only in getprop / build.prop / external module — NOT read by any Dolby binary on this device. */
+    UNVERIFIED_PLACEBO
+}
+
+enum class PropSubsystem {
+    AUDIO_DAP,
+    VISION_CODEC,
+    SYSTEM_ID,
+    UNKNOWN
+}
+
+data class DolbySystemProperty(
+    val name: String,
+    val currentValue: String,
+    val persistedValue: String,
+    val status: PropVerificationStatus,
+    val subsystem: PropSubsystem,
+    val verifiedBinaries: List<String>,
+    val isReadOnly: Boolean,
+    val note: String = ""
+)

@@ -168,16 +168,30 @@ class Dax3XmlAdapterTest {
         assertEquals(20, speakerMusic.regulatorBands.size)
         assertEquals(112, speakerMusic.getInt("bass-enhancer-boost"))
 
+        // Verify Bass MBDRC (8 bands x 10 ints = 80 ints) & multi-attribute Virtual Bass params
+        val mbdrcBands = speakerMusic.getBassMbdrcBands()
+        assertEquals(8, mbdrcBands.size)
+        assertEquals(80, BassMbdrcBand.toWireIntArray(mbdrcBands).size)
+        assertEquals(40, speakerMusic.getAttrInt("virtual-bass-src-freqs", "frequency_low"))
+        assertEquals(151, speakerMusic.getAttrInt("virtual-bass-src-freqs", "frequency_high"))
+        assertEquals(-6, speakerMusic.getAttrInt("virtual-bass-subgains", "harmonic_2"))
+
+        val modMbdrc = mbdrcBands.mapIndexed { i, b -> if (i == 0) b.copy(postGainRaw = -96) else b }
         val patch = SemanticPatch(
             name = "Real Smoke Patch",
             entries = listOf(
-                PatchEntry(PatchTargetType.TUNING_PARAM, "speaker_music", "", "bass-enhancer-boost", "144", "112")
+                PatchEntry(PatchTargetType.TUNING_PARAM, "speaker_music", "", "bass-enhancer-boost", "144", "112"),
+                PatchEntry(PatchTargetType.TUNING_PARAM, "speaker_music", "", "bass-mbdrc-tuning", BassMbdrcBand.serializeAll(modMbdrc)),
+                PatchEntry(PatchTargetType.TUNING_PARAM, "speaker_music", "", "virtual-bass-subgains", "harmonic_2=0,harmonic_3=-30,harmonic_4=-192")
             )
         )
         val patched = adapter.applyPatchLossless(raw, patch)
         val reparsed = adapter.parse(patched)
         assertEquals(26, reparsed.tunings.size)
-        assertEquals(144, reparsed.tunings.first { it.name == "speaker_music" }.getInt("bass-enhancer-boost"))
-        assertEquals(1, SemanticPatch.diff(doc, reparsed).entries.size)
+        val repSpeaker = reparsed.tunings.first { it.name == "speaker_music" }
+        assertEquals(144, repSpeaker.getInt("bass-enhancer-boost"))
+        assertEquals(-96, repSpeaker.getBassMbdrcBands()[0].postGainRaw)
+        assertEquals(0, repSpeaker.getAttrInt("virtual-bass-subgains", "harmonic_2"))
+        assertEquals(3, SemanticPatch.diff(doc, reparsed).entries.size)
     }
 }

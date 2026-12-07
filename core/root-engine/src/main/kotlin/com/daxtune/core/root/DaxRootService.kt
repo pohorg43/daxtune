@@ -139,6 +139,31 @@ class DaxRootService : RootService() {
                 }
             }
 
+            MSG_SCAN_DOLBY_PROPS -> {
+                val props = DolbyRootOperations.scanDolbyProperties()
+                Bundle().apply {
+                    putBoolean(KEY_OK, true)
+                    putStringArrayList(KEY_PROP_NAMES, ArrayList(props.map { it.name }))
+                    putStringArrayList(KEY_PROP_VALUES, ArrayList(props.map { it.currentValue }))
+                    putStringArrayList(KEY_PROP_PERSISTED, ArrayList(props.map { it.persistedValue }))
+                    putStringArrayList(KEY_PROP_STATUSES, ArrayList(props.map { it.status.name }))
+                    putStringArrayList(KEY_PROP_SUBSYSTEMS, ArrayList(props.map { it.subsystem.name }))
+                    putStringArrayList(KEY_PROP_BINARIES, ArrayList(props.map { it.verifiedBinaries.joinToString(",") }))
+                    putStringArrayList(KEY_PROP_NOTES, ArrayList(props.map { it.note }))
+                }
+            }
+
+            MSG_SET_DOLBY_PROP -> {
+                val key = req.getString(KEY_PROP_KEY, "")
+                val value = req.getString(KEY_PROP_VAL, "")
+                val persist = req.getBoolean(KEY_PROP_PERSIST_FLAG, false)
+                val (ok, msg) = DolbyRootOperations.setDolbyProperty(key, value, persist)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
             else -> Bundle().apply {
                 putBoolean(KEY_OK, false)
                 putString(KEY_MESSAGE, "Unknown command $what")
@@ -164,6 +189,8 @@ class DaxRootService : RootService() {
         const val MSG_COMMIT_SQLITE = 5
         const val MSG_RESTORE_STOCK = 6
         const val MSG_TEE_VERIFY = 7
+        const val MSG_SCAN_DOLBY_PROPS = 8
+        const val MSG_SET_DOLBY_PROP = 9
 
         const val KEY_OK = "ok"
         const val KEY_MESSAGE = "message"
@@ -201,5 +228,15 @@ class DaxRootService : RootService() {
         const val KEY_TEE_LINES = "tee_lines"
         const val KEY_TEE_KEYS = "tee_keys"
         const val KEY_TEE_VALS = "tee_vals"
+        const val KEY_PROP_NAMES = "prop_names"
+        const val KEY_PROP_VALUES = "prop_values"
+        const val KEY_PROP_PERSISTED = "prop_persisted"
+        const val KEY_PROP_STATUSES = "prop_statuses"
+        const val KEY_PROP_SUBSYSTEMS = "prop_subsystems"
+        const val KEY_PROP_BINARIES = "prop_binaries"
+        const val KEY_PROP_NOTES = "prop_notes"
+        const val KEY_PROP_KEY = "prop_key"
+        const val KEY_PROP_VAL = "prop_val"
+        const val KEY_PROP_PERSIST_FLAG = "prop_persist_flag"
     }
 }

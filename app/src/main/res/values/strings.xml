@@ -38,12 +38,16 @@
     <string name="golden_backup_ready">Golden Stock Snapshot: protected</string>
     <string name="golden_backup_pending">Golden Stock Snapshot: creating…</string>
 
-    <string name="action_commit">Commit Overlay</string>
-    <string name="action_panic_restore">Panic Restore</string>
+    <string name="action_commit">Apply</string>
+    <string name="action_panic_restore">Reset</string>
+    <string name="commit_module_dialog_title">Install Systemless Module?</string>
+    <string name="commit_module_dialog_body">To make your Dolby DAX changes permanent across reboots, DaxTune will install the systemless root module \"zz_daxtune_overlay\" in /data/adb/modules/. Your OEM partitions are never modified, and you can uninstall the module anytime in Settings. Reboot after applying.</string>
+    <string name="commit_module_dialog_confirm">Install &amp; Apply</string>
     <string name="action_refresh">Refresh</string>
     <string name="action_save">Save</string>
     <string name="action_import">Import</string>
     <string name="action_apply">Apply</string>
+    <string name="action_edit">Edit</string>
     <string name="action_delete">Delete</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_copy_json">Copy JSON</string>
@@ -64,9 +68,40 @@
     <string name="cat_bass">Bass</string>
     <string name="cat_dynamics">Dynamics</string>
     <string name="cat_regulator">Regulator</string>
+    <string name="cat_props">Props</string>
     <string name="link_lr_channels">Link L+R</string>
     <string name="chart_selected_band">Selected band</string>
     <string name="regulator_warning_banner">HARDWARE RISK: Speaker protection thresholds</string>
+
+    <string name="tuner_ieq_preset">IEQ Preset</string>
+    <string name="tuner_ieq_curve">IEQ 20-Band Target Curve</string>
+    <string name="tuner_section_mbdrc">Bass MBDRC (8-Band DRC)</string>
+    <string name="tuner_section_vb_advanced">Virtual Bass Advanced</string>
+    <string name="tuner_section_virtualizer">Surround &amp; Virtualizer</string>
+    <string name="tuner_section_hearing">Hearing Protection</string>
+    <string name="tuner_section_mi">Media Intelligence (MI)</string>
+    <string name="tuner_section_sibilance">Sibilance &amp; Stress</string>
+
+    <string name="props_title">Binary-Verified Dolby Props</string>
+    <string name="props_subtitle">AArch64 ELF ADRP+ADD verification proves which properties are genuinely read by firmware binaries vs placebo getprop flags.</string>
+    <string name="props_verified_count">Verified: %1$d</string>
+    <string name="props_placebo_count">Placebo: %1$d</string>
+    <string name="props_scan">Scan ELF</string>
+    <string name="props_scanning">Scanning Dolby binaries…</string>
+    <string name="props_tab_audio">Audio / DAP</string>
+    <string name="props_tab_vision">Vision / ID</string>
+    <string name="props_tab_placebo">Placebo / Unverified</string>
+    <string name="props_badge_verified">ELF ADRP+ADD Verified</string>
+    <string name="props_badge_binary">ELF Binary Ref</string>
+    <string name="props_badge_placebo">NOT IN BINARY</string>
+    <string name="props_badge_ro">ro.* (reboot)</string>
+    <string name="props_edit_title">Edit Property</string>
+    <string name="props_value_label">Value (empty to clear)</string>
+    <string name="props_persist_label">Persist in zz_daxtune_overlay/system.prop</string>
+    <string name="props_persist_module_hint">Creates or updates system.prop in the DaxTune module for reboot persistence.</string>
+    <string name="props_empty_tab">No properties in this category.</string>
+    <string name="props_placebo_notice">These properties exist in getprop (build.prop or external modules), but NO native Dolby binary on this device reads them.</string>
+    <string name="props_unset">unset</string>
 
     <string name="preset_save_title">Save Preset</string>
     <string name="preset_name_hint">Preset name</string>
