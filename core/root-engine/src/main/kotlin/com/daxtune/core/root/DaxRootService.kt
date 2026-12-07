@@ -148,6 +148,9 @@ class DaxRootService : RootService() {
                     putStringArrayList(KEY_PROP_PERSISTED, ArrayList(props.map { it.persistedValue }))
                     putStringArrayList(KEY_PROP_STATUSES, ArrayList(props.map { it.status.name }))
                     putStringArrayList(KEY_PROP_SUBSYSTEMS, ArrayList(props.map { it.subsystem.name }))
+                    putStringArrayList(KEY_PROP_KINDS, ArrayList(props.map { it.valueKind.name }))
+                    putStringArrayList(KEY_PROP_RANGES, ArrayList(props.map { it.rangeHint }))
+                    putStringArrayList(KEY_PROP_DEFAULTS, ArrayList(props.map { it.defaultValue }))
                     putStringArrayList(KEY_PROP_BINARIES, ArrayList(props.map { it.verifiedBinaries.joinToString(",") }))
                     putStringArrayList(KEY_PROP_NOTES, ArrayList(props.map { it.note }))
                 }
@@ -233,6 +236,9 @@ class DaxRootService : RootService() {
         const val KEY_PROP_PERSISTED = "prop_persisted"
         const val KEY_PROP_STATUSES = "prop_statuses"
         const val KEY_PROP_SUBSYSTEMS = "prop_subsystems"
+        const val KEY_PROP_KINDS = "prop_kinds"
+        const val KEY_PROP_RANGES = "prop_ranges"
+        const val KEY_PROP_DEFAULTS = "prop_defaults"
         const val KEY_PROP_BINARIES = "prop_binaries"
         const val KEY_PROP_NOTES = "prop_notes"
         const val KEY_PROP_KEY = "prop_key"

@@ -229,6 +229,9 @@ class DaxRootClient(private val context: Context) {
                 val persisted = b.getStringArrayList(DaxRootService.KEY_PROP_PERSISTED).orEmpty()
                 val statuses = b.getStringArrayList(DaxRootService.KEY_PROP_STATUSES).orEmpty()
                 val subsystems = b.getStringArrayList(DaxRootService.KEY_PROP_SUBSYSTEMS).orEmpty()
+                val kinds = b.getStringArrayList(DaxRootService.KEY_PROP_KINDS).orEmpty()
+                val ranges = b.getStringArrayList(DaxRootService.KEY_PROP_RANGES).orEmpty()
+                val defaults = b.getStringArrayList(DaxRootService.KEY_PROP_DEFAULTS).orEmpty()
                 val binaries = b.getStringArrayList(DaxRootService.KEY_PROP_BINARIES).orEmpty()
                 val notes = b.getStringArrayList(DaxRootService.KEY_PROP_NOTES).orEmpty()
 
@@ -240,6 +243,9 @@ class DaxRootClient(private val context: Context) {
                     val sub = runCatching {
                         PropSubsystem.valueOf(subsystems.getOrElse(i) { "UNKNOWN" })
                     }.getOrDefault(PropSubsystem.UNKNOWN)
+                    val kind = runCatching {
+                        PropValueKind.valueOf(kinds.getOrElse(i) { "STRING" })
+                    }.getOrDefault(PropValueKind.STRING)
                     val bins = binaries.getOrElse(i) { "" }
                         .split(",")
                         .map { it.trim() }
@@ -250,6 +256,9 @@ class DaxRootClient(private val context: Context) {
                         persistedValue = persisted.getOrElse(i) { "" },
                         status = status,
                         subsystem = sub,
+                        valueKind = kind,
+                        rangeHint = ranges.getOrElse(i) { "" },
+                        defaultValue = defaults.getOrElse(i) { "" },
                         verifiedBinaries = bins,
                         isReadOnly = name.startsWith("ro."),
                         note = notes.getOrElse(i) { "" }

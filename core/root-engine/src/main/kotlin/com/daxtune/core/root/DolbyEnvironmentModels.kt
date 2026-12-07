@@ -68,9 +68,19 @@ enum class PropVerificationStatus {
 
 enum class PropSubsystem {
     AUDIO_DAP,
-    VISION_CODEC,
     SYSTEM_ID,
     UNKNOWN
+}
+
+enum class PropValueKind {
+    /** 0 / 1 numeric flag (unset defaults to false / 0). */
+    BOOL_ZERO_ONE,
+    /** true / false boolean flag (unset defaults to false). */
+    BOOL_TRUE_FALSE,
+    /** Numeric range or bitmask. */
+    INT_RANGE,
+    /** Free-form string value. */
+    STRING
 }
 
 data class DolbySystemProperty(
@@ -79,6 +89,9 @@ data class DolbySystemProperty(
     val persistedValue: String,
     val status: PropVerificationStatus,
     val subsystem: PropSubsystem,
+    val valueKind: PropValueKind = PropValueKind.STRING,
+    val rangeHint: String = "",
+    val defaultValue: String = "",
     val verifiedBinaries: List<String>,
     val isReadOnly: Boolean,
     val note: String = ""

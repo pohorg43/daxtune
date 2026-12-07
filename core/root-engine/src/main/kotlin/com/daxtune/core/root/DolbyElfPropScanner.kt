@@ -5,11 +5,11 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Pure-Kotlin AArch64 ELF64 binary property verifier (inspired by Overridify's Ground Truth audit).
+ * Pure-Kotlin AArch64 ELF64 binary property verifier for Dolby Audio / DAX / DAP services.
  *
- * Proves whether a Dolby/DAX/DAP system property is genuinely read by native firmware binaries
- * on THIS device (checking PT_LOAD + property_get* API imports + AArch64 ADRP+ADD / ADR code
- * references to the string's exact virtual address), vs placebo/deprecated getprop entries.
+ * Scans native Dolby audio binaries on THIS device (checking PT_LOAD + property_get* imports
+ * + AArch64 ADRP+ADD / ADR code references), excluding pure Dolby Vision / HEVC video codecs,
+ * and classifies active vs unused properties accurately (matching Overridify's Ground Truth).
  */
 object DolbyElfPropScanner {
 
@@ -22,8 +22,14 @@ object DolbyElfPropScanner {
         "/product/lib64"
     )
 
-    private val binaryKeywords = listOf(
-        "dolby", "dap", "dax", "dlb", "codecext", "dvs", "spatial"
+    private val audioBinaryKeywords = listOf(
+        "dolby", "dap", "dax", "dlb", "codecext", "spatial"
+    )
+
+    // Pure video / Dolby Vision / HEVC Codec2 binaries excluded from Audio property list
+    private val videoBinaryExclusions = listOf(
+        "dvs", "hevc", "dolbycodec2", "c2.dolby", "codec2",
+        "decoderprocessor", "encoderprocessor", "eglcore", "camera"
     )
 
     private val propApiMarkers = listOf(
@@ -38,13 +44,20 @@ object DolbyElfPropScanner {
         "SetProperty"
     ).map { it.toByteArray(Charsets.US_ASCII) }
 
-    // Matches real Dolby/DAX/DAP property names while avoiding false positives like "adapter"
+    // Matches real Dolby/DAX/DAP property names while avoiding false matches like "adapter"
     private val propNameRegex = Regex(
-        "^(ro|persist|vendor|sys|debug)\\.[a-z0-9_.-]*(?:^|\\.|_)(dolby|dolbyv|dax|dap|dlb)[a-z0-9_.-]*$"
+        "^(ro|persist|vendor|sys|debug)\\.[a-z0-9_.-]*(?:^|\\.|_)(dolby|dax|dap|dlb)[a-z0-9_.-]*$"
     )
 
     private val excludedPrefixes = listOf(
         "init.svc.", "init.svc_debug_pid.", "ro.boottime.", "cache_key."
+    )
+
+    // Pure Dolby Vision / Video codec property substrings excluded from Audio list
+    private val videoPropMarkers = listOf(
+        "dolby_vision", "dolbyvision", "dolbyv.", ".c2", "dumpyuv",
+        "downscale", "overlayts", "c2fence", "swidk", "sync.output",
+        "decoder.dump", "encoder.dump", "colormanager.dolby"
     )
 
     private data class LoadSegment(
@@ -57,6 +70,13 @@ object DolbyElfPropScanner {
     private data class BinaryHit(
         val binaryName: String,
         val codeReferenced: Boolean
+    )
+
+    private data class PropMeta(
+        val kind: PropValueKind,
+        val rangeHint: String,
+        val defaultValue: String,
+        val note: String
     )
 
     fun scanDeviceProperties(
@@ -76,39 +96,48 @@ object DolbyElfPropScanner {
 
         val result = mutableListOf<DolbySystemProperty>()
 
-        // 1. All binary-verified properties (even if unset in getprop!)
+        // 1. Active binary-verified Dolby audio properties (including unset ones)
         for ((name, hits) in discovered) {
             val hasCodeRef = hits.any { it.codeReferenced }
             val bins = hits.map { it.binaryName }.distinct().sorted()
             val curVal = liveProps[name].orEmpty()
             val persVal = persistedProps[name].orEmpty()
+            val meta = resolveMeta(name, curVal, verified = true)
             result += DolbySystemProperty(
                 name = name,
                 currentValue = curVal,
                 persistedValue = persVal,
                 status = if (hasCodeRef) PropVerificationStatus.VERIFIED_CODE_REF else PropVerificationStatus.VERIFIED_BINARY_STR,
                 subsystem = classifySubsystem(name, bins),
+                valueKind = meta.kind,
+                rangeHint = meta.rangeHint,
+                defaultValue = meta.defaultValue,
                 verifiedBinaries = bins,
                 isReadOnly = name.startsWith("ro."),
-                note = knownPropNote(name, verified = true)
+                note = meta.note
             )
         }
 
-        // 2. Unverified / placebo Dolby props present in getprop (or persisted)
+        // 2. Inactive / unused Dolby audio properties present in getprop or system.prop
         val allLiveDolby = (liveProps.keys + persistedProps.keys)
-            .filter { isDolbyPropName(it) && !discovered.containsKey(it) }
+            .filter { isDolbyAudioPropName(it) && !discovered.containsKey(it) }
             .sorted()
 
         for (name in allLiveDolby) {
+            val curVal = liveProps[name].orEmpty()
+            val meta = resolveMeta(name, curVal, verified = false)
             result += DolbySystemProperty(
                 name = name,
-                currentValue = liveProps[name].orEmpty(),
+                currentValue = curVal,
                 persistedValue = persistedProps[name].orEmpty(),
                 status = PropVerificationStatus.UNVERIFIED_PLACEBO,
                 subsystem = classifySubsystem(name, emptyList()),
+                valueKind = meta.kind,
+                rangeHint = meta.rangeHint,
+                defaultValue = meta.defaultValue,
                 verifiedBinaries = emptyList(),
                 isReadOnly = name.startsWith("ro."),
-                note = knownPropNote(name, verified = false)
+                note = meta.note
             )
         }
 
@@ -133,7 +162,8 @@ object DolbyElfPropScanner {
                     val len = f.length()
                     if (len < 1024L || len > 18L * 1024L * 1024L) return@filter false
                     val lower = f.name.lowercase()
-                    binaryKeywords.any { lower.contains(it) }
+                    if (videoBinaryExclusions.any { lower.contains(it) }) return@filter false
+                    audioBinaryKeywords.any { lower.contains(it) }
                 }
                 .forEach { out.add(it) }
         }
@@ -143,7 +173,6 @@ object DolbyElfPropScanner {
     private fun scanSingleElf64(file: File): Map<String, Boolean>? {
         val bytes = file.readBytes()
         if (bytes.size < 64) return null
-        // ELF magic + ELFCLASS64 (2) + ELFDATA2LSB (1)
         if (bytes[0] != 0x7F.toByte() || bytes[1] != 'E'.code.toByte() ||
             bytes[2] != 'L'.code.toByte() || bytes[3] != 'F'.code.toByte() ||
             bytes[4] != 2.toByte() || bytes[5] != 1.toByte()
@@ -158,7 +187,6 @@ object DolbyElfPropScanner {
         val ePhNum = buf.getShort(56).toInt() and 0xFFFF
         if (ePhoFF <= 0 || ePhEntSize < 56 || ePhNum <= 0 || ePhNum > 256) return null
 
-        // Fast check: does this binary import any Android system property API?
         if (!containsAnyMarker(bytes, propApiMarkers)) return null
 
         val loads = mutableListOf<LoadSegment>()
@@ -178,12 +206,10 @@ object DolbyElfPropScanner {
         }
         if (loads.isEmpty()) return null
 
-        // Extract candidate Dolby property strings and map their file offsets to virtual addresses
         val candByName = linkedMapOf<String, MutableList<Long>>()
         extractCandidateStrings(bytes, loads, candByName)
         if (candByName.isEmpty()) return null
 
-        // Group candidate vaddrs by 4 KB page for O(1) ADRP lookup
         val pageMap = HashMap<Long, MutableList<Pair<Int, String>>>()
         val exactVaddrMap = HashMap<Long, String>()
         for ((name, vaddrs) in candByName) {
@@ -197,7 +223,6 @@ object DolbyElfPropScanner {
 
         val verifiedCode = HashSet<String>()
 
-        // Scan executable PT_LOAD segments (PF_X = 1) for AArch64 ADRP+ADD and ADR instructions
         for (seg in loads) {
             if ((seg.flags and 1) == 0) continue
             val start = seg.fileOffset.toInt()
@@ -206,7 +231,6 @@ object DolbyElfPropScanner {
                 val inst = buf.getInt(start + i * 4)
                 val opMasked = inst and 0x9F000000.toInt()
                 if (opMasked == 0x90000000.toInt()) {
-                    // ADRP Xd, #imm
                     val rd = inst and 0x1F
                     val immlo = (inst ushr 29) and 0x3
                     val immhi = (inst ushr 5) and 0x7FFFF
@@ -220,7 +244,6 @@ object DolbyElfPropScanner {
                     for (j in (i + 1) until limit) {
                         val inst2 = buf.getInt(start + j * 4)
                         if ((inst2 and 0xFFC00000.toInt()) == 0x91000000.toInt()) {
-                            // ADD Xd2, Xn, #imm12 (no shift)
                             val rn = (inst2 ushr 5) and 0x1F
                             if (rn == rd) {
                                 val imm12 = (inst2 ushr 10) and 0xFFF
@@ -231,7 +254,6 @@ object DolbyElfPropScanner {
                         }
                     }
                 } else if (opMasked == 0x10000000) {
-                    // ADR Xd, #imm (PC-relative +/- 1MB)
                     val immlo = (inst ushr 29) and 0x3
                     val immhi = (inst ushr 5) and 0x7FFFF
                     var imm = (immhi shl 2) or immlo
@@ -265,10 +287,9 @@ object DolbyElfPropScanner {
             val start = i
             while (i < n && isPropChar(bytes[i])) i++
             val len = i - start
-            // Must be null-terminated and reasonable Android property length
             if (len in 8..92 && i < n && bytes[i] == 0.toByte()) {
                 val s = String(bytes, start, len, Charsets.US_ASCII)
-                if (isDolbyPropName(s)) {
+                if (isDolbyAudioPropName(s)) {
                     val vaddr = fileOffsetToVaddr(loads, start.toLong())
                     if (vaddr != null) {
                         out.getOrPut(s) { mutableListOf() }.add(vaddr)
@@ -285,10 +306,12 @@ object DolbyElfPropScanner {
             c == '.'.code || c == '_'.code || c == '-'.code
     }
 
-    private fun isDolbyPropName(name: String): Boolean {
+    private fun isDolbyAudioPropName(name: String): Boolean {
         if (name.length < 8 || name.length > 92) return false
         if (excludedPrefixes.any { name.startsWith(it) }) return false
         if (name.contains("..") || name.endsWith(".so") || name.endsWith(".")) return false
+        val lower = name.lowercase()
+        if (videoPropMarkers.any { lower.contains(it) }) return false
         return propNameRegex.matches(name)
     }
 
@@ -328,44 +351,75 @@ object DolbyElfPropScanner {
         val lower = name.lowercase()
         val binStr = bins.joinToString(",").lowercase()
         return when {
+            lower.startsWith("ro.vendor.dolby.") &&
+                (lower.endsWith("brand") || lower.endsWith("manufacturer") || lower.endsWith("model") || lower.endsWith("device")) ->
+                PropSubsystem.SYSTEM_ID
             lower.contains(".dap.") || lower.contains(".dax.") || lower.contains(".mi.") ||
                 lower.contains("loglevel") || lower.contains("audio.dolby") ||
                 binStr.contains("swdap") || binStr.contains("dapparam") || binStr.contains("spatializer") ->
                 PropSubsystem.AUDIO_DAP
-            lower.startsWith("ro.vendor.dolby.") &&
-                (lower.endsWith("brand") || lower.endsWith("manufacturer") || lower.endsWith("model") || lower.endsWith("device")) ->
-                PropSubsystem.SYSTEM_ID
-            lower.contains("dolbyv") || lower.contains("dolbyvision") || lower.contains("dolby_vision") ||
-                lower.contains(".c2") || lower.contains("decoder") || lower.contains("encoder") ||
-                lower.contains("dumpyuv") || lower.contains("downscale") || lower.contains("overlayts") ||
-                binStr.contains("hevc") || binStr.contains("dolbycodec2") || binStr.contains("dvs-hal") ->
-                PropSubsystem.VISION_CODEC
             else -> PropSubsystem.UNKNOWN
         }
     }
 
-    private fun knownPropNote(name: String, verified: Boolean): String {
+    private fun resolveMeta(name: String, currentValue: String, verified: Boolean): PropMeta {
         if (verified) {
             return when (name) {
-                "vendor.dolby.dap.param.tee" -> "DSP debug tee bitmask: 0=off, 1=file, 2=logcat, 3=both"
-                "vendor.dolby.mi.metadata.log" -> "Media Intelligence live metadata logging (0/1)"
-                "vendor.dolby.debug.dap_pcm_dump" -> "Dump raw DAP input/output PCM buffers (0/1)"
-                "persist.vendor.dolby.loglevel" -> "Dolby native log verbosity (0=off .. 6=verbose, default 2)"
-                "persist.vendor.dolbyv.mode" -> "Dolby Vision HAL processing mode"
+                "vendor.dolby.dap.param.tee" -> PropMeta(
+                    kind = PropValueKind.INT_RANGE,
+                    rangeHint = "0–3",
+                    defaultValue = "0",
+                    note = "note_tee"
+                )
+                "vendor.dolby.mi.metadata.log" -> PropMeta(
+                    kind = PropValueKind.BOOL_ZERO_ONE,
+                    rangeHint = "0–1",
+                    defaultValue = "0",
+                    note = "note_mi_log"
+                )
+                "vendor.dolby.debug.dap_pcm_dump" -> PropMeta(
+                    kind = PropValueKind.BOOL_ZERO_ONE,
+                    rangeHint = "0–1",
+                    defaultValue = "0",
+                    note = "note_pcm_dump"
+                )
+                "persist.vendor.dolby.loglevel" -> PropMeta(
+                    kind = PropValueKind.INT_RANGE,
+                    rangeHint = "0–6",
+                    defaultValue = "2",
+                    note = "note_loglevel"
+                )
                 "ro.vendor.dolby.brand", "ro.vendor.dolby.manufacturer",
-                "ro.vendor.dolby.model", "ro.vendor.dolby.device" -> "OEM hardware identity read by codec extension"
-                else -> ""
+                "ro.vendor.dolby.model", "ro.vendor.dolby.device" -> PropMeta(
+                    kind = PropValueKind.STRING,
+                    rangeHint = "",
+                    defaultValue = "",
+                    note = "note_oem_id"
+                )
+                else -> {
+                    val lowerVal = currentValue.lowercase()
+                    val kind = when {
+                        lowerVal == "true" || lowerVal == "false" -> PropValueKind.BOOL_TRUE_FALSE
+                        name.contains("enable") || name.contains("dump") || name.contains(".log") -> PropValueKind.BOOL_ZERO_ONE
+                        else -> PropValueKind.STRING
+                    }
+                    PropMeta(kind = kind, rangeHint = if (kind == PropValueKind.BOOL_ZERO_ONE) "0–1" else "", defaultValue = "", note = "")
+                }
             }
         }
-        return when {
-            name.contains("platform.support.dolby") -> "Amlogic TV placebo — never read on mobile chipsets"
-            name.contains("dolby.ds2.") || name.endsWith("dolby.ds.state") -> "Deprecated DS2 stack (Android 10+)"
-            name.contains("fade_switch") -> "Deprecated DAX2 flag — replaced by DapCrossfadeProcess in DAX3"
-            name.contains("profile.default") -> "Deprecated DAX2 flag — DAX3 reads default profile from XML"
-            name.contains("dax.support") || name.contains("control.support") -> "Deprecated DAX2 flag — replaced by HIDL/AIDL IDms"
-            name.contains("dax.version") -> "Passive OEM version string — not read by audio HAL"
-            name.contains("dolby.eq.half") || name.contains("surround.enable") -> "Deprecated DAX2 flag (Android 11+)"
-            else -> "Not referenced by any native Dolby ELF binary on this device"
+
+        // Careful, accurate verdict keys for inactive properties
+        val note = when {
+            name == "ro.vendor.dolby.dax.version" -> "note_factory_info"
+            name.contains("platform.support.dolby") -> "note_amlogic"
+            name.contains("dolby.ds2.") || name.endsWith("dolby.ds.state") -> "note_legacy_ds2"
+            name.contains("fade_switch") -> "note_legacy_fade"
+            name.contains("profile.default") -> "note_legacy_profile"
+            name.contains("dax.support") || name.contains("control.support") ||
+                name.contains("dax.version") || name.contains("dolby.eq.half") ||
+                name.contains("surround.enable") -> "note_legacy_dax2"
+            else -> "note_unused_generic"
         }
+        return PropMeta(kind = PropValueKind.STRING, rangeHint = "", defaultValue = "", note = note)
     }
 }
