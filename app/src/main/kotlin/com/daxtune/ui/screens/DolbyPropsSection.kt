@@ -5,9 +5,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +49,15 @@ fun DolbyPropsSection(controller: DaxTuneController) {
 
     var showInactive by remember { mutableStateOf(false) }
     var editingProp by remember { mutableStateOf<DolbySystemProperty?>(null) }
+    var pendingPropChange by remember { mutableStateOf<Pair<String, String>?>(null) }
+
+    val applyOrWarn: (String, String) -> Unit = { key, value ->
+        if (controller.env?.daxTuneModuleInstalled == true) {
+            controller.setDolbyProperty(key, value, persistToModule = true)
+        } else {
+            pendingPropChange = key to value
+        }
+    }
 
     val allProps = controller.dolbyProps
     val activeProps = allProps.filter { it.status != PropVerificationStatus.UNVERIFIED_PLACEBO }
@@ -183,11 +190,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                             PropValueKind.BOOL_TRUE_FALSE -> if (enabled) "true" else "false"
                             else -> if (enabled) "1" else "0"
                         }
-                        controller.setDolbyProperty(
-                            key = prop.name,
-                            value = nextVal,
-                            persistToModule = prop.persistedValue.isNotBlank()
-                        )
+                        applyOrWarn(prop.name, nextVal)
                     },
                     onEdit = { editingProp = prop }
                 )
@@ -200,9 +203,45 @@ fun DolbyPropsSection(controller: DaxTuneController) {
         EditDolbyPropDialog(
             prop = target,
             onDismiss = { editingProp = null },
-            onSave = { newVal, persist ->
+            onSave = { newVal ->
                 editingProp = null
-                controller.setDolbyProperty(target.name, newVal, persist)
+                applyOrWarn(target.name, newVal)
+            }
+        )
+    }
+
+    val pending = pendingPropChange
+    if (pending != null) {
+        AlertDialog(
+            onDismissRequest = { pendingPropChange = null },
+            shape = RoundedCornerShape(28.dp),
+            title = {
+                Text(
+                    text = stringResource(R.string.commit_module_dialog_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.commit_module_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingPropChange = null
+                        controller.setDolbyProperty(pending.first, pending.second, persistToModule = true)
+                    },
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(stringResource(R.string.commit_module_dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingPropChange = null }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
             }
         )
     }
@@ -379,13 +418,10 @@ private fun resolveLocalizedPropNote(code: String): String = when (code) {
 private fun EditDolbyPropDialog(
     prop: DolbySystemProperty,
     onDismiss: () -> Unit,
-    onSave: (String, Boolean) -> Unit
+    onSave: (String) -> Unit
 ) {
     var valueText by remember(prop.name) {
         mutableStateOf(prop.persistedValue.ifBlank { prop.currentValue.ifBlank { prop.defaultValue } })
-    }
-    var persist by remember(prop.name) {
-        mutableStateOf(prop.isReadOnly || prop.persistedValue.isNotBlank())
     }
 
     AlertDialog(
@@ -423,31 +459,11 @@ private fun EditDolbyPropDialog(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
-                Spacer(Modifier.height(2.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.props_persist_label),
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = stringResource(R.string.props_persist_module_hint),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(checked = persist, onCheckedChange = { persist = it })
-                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(valueText, persist) },
+                onClick = { onSave(valueText) },
                 shape = RoundedCornerShape(50)
             ) {
                 Text(stringResource(R.string.action_apply))

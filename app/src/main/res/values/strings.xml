@@ -95,8 +95,6 @@
     <string name="props_default_suffix">default</string>
     <string name="props_edit_title">Edit Property</string>
     <string name="props_value_label">Value (empty to reset)</string>
-    <string name="props_persist_label">Save to module (system.prop)</string>
-    <string name="props_persist_module_hint">Keeps this value across reboots via zz_daxtune_overlay.</string>
     <string name="props_empty_tab">No properties found in this list.</string>
     <string name="props_inactive_notice">These properties exist in the system (factory build info, legacy flags, or external modules), but Dolby audio services on this device do not read them.</string>
     <string name="props_unset">not set</string>

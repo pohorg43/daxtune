@@ -95,8 +95,6 @@
     <string name="props_default_suffix">по умолч.</string>
     <string name="props_edit_title">Изменить свойство</string>
     <string name="props_value_label">Значение (пусто — сбросить)</string>
-    <string name="props_persist_label">Сохранить в модуль (system.prop)</string>
-    <string name="props_persist_module_hint">Сохраняет значение после перезагрузки через zz_daxtune_overlay.</string>
     <string name="props_empty_tab">В этом списке свойств не найдено.</string>
     <string name="props_inactive_notice">Эти свойства есть в системе (заводские информационные, устаревшие или из сторонних модулей), но аудиосервисы Dolby на этом устройстве их не считывают.</string>
     <string name="props_unset">не задано</string>

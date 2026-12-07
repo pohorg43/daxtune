@@ -65,7 +65,7 @@ fun TunerScreen(controller: DaxTuneController) {
     }
 
     var section by remember { mutableStateOf(TunerSection.EQ) }
-    var linkOptimizerChannels by remember { mutableStateOf(true) }
+    var linkOptimizerChannels by remember { mutableStateOf(false) }
     var editRightChannel by remember { mutableStateOf(false) }
     var selectedMbdrcBand by remember { mutableIntStateOf(0) }
 
