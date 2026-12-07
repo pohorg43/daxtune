@@ -188,18 +188,15 @@
     <string name="ceq_gain">Gain</string>
     <string name="ceq_q_factor">Q Factor</string>
     <string name="ceq_draw_smooth">Smooth</string>
-    <string name="ceq_draw_clear">Flat (0 dB)</string>
+    <string name="ceq_draw_clear">Clear</string>
     <string name="ceq_dsp_phase_title">Phase &amp; Preamp</string>
-    <string name="ceq_phase_linear">Linear (0°)</string>
-    <string name="ceq_phase_minimum">Minimum Phase</string>
+    <string name="ceq_phase_linear">Linear</string>
+    <string name="ceq_phase_minimum">Minimum</string>
     <string name="ceq_base_flat">Replace OEM</string>
     <string name="ceq_base_oem">Overlay OEM</string>
     <string name="ceq_preamp">Preamp</string>
     <string name="ceq_auto">Auto</string>
     <string name="ceq_delay_lr">L/R Delay</string>
-    <string name="ceq_reset_filters">Reset</string>
-    <string name="ceq_restore_stock">Restore stock</string>
-    <string name="ceq_reset_all">Reset all</string>
     <string name="ceq_autoeq_title">AutoEQ Import / Export</string>
     <string name="ceq_autoeq_found">Filters detected: %1$d</string>
 </resources>

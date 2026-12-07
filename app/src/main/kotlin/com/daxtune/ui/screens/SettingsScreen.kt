@@ -1,7 +1,20 @@
 package com.daxtune.ui.screens
 
 import android.os.Build
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -11,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -27,12 +41,21 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -42,6 +65,9 @@ import com.daxtune.R
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.theme.ThemeMode
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -80,16 +106,61 @@ fun SettingsScreen(controller: DaxTuneController) {
     ) {
         // Appearance Card
         ExpressiveSettingsCard(title = stringResource(R.string.settings_appearance)) {
-            val currentThemeLabel = when (controller.themeMode) {
-                ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
-                ThemeMode.LIGHT -> stringResource(R.string.theme_light)
-                ThemeMode.DARK -> stringResource(R.string.theme_dark)
-            }
             val nextTheme = when (controller.themeMode) {
                 ThemeMode.SYSTEM -> ThemeMode.LIGHT
                 ThemeMode.LIGHT -> ThemeMode.DARK
                 ThemeMode.DARK -> ThemeMode.SYSTEM
             }
+            var themeSpinStep by remember { mutableIntStateOf(0) }
+            val buttonScale = remember { Animatable(1f) }
+            LaunchedEffect(themeSpinStep) {
+                if (themeSpinStep > 0) {
+                    buttonScale.snapTo(0.92f)
+                    buttonScale.animateTo(
+                        targetValue = 1f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioMediumBouncy,
+                            stiffness = Spring.StiffnessMedium
+                        )
+                    )
+                }
+            }
+            val iconRotation by animateFloatAsState(
+                targetValue = themeSpinStep * 180f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMediumLow
+                ),
+                label = "themeIconSpin"
+            )
+            val themeContainer by animateColorAsState(
+                targetValue = when (controller.themeMode) {
+                    ThemeMode.SYSTEM -> MaterialTheme.colorScheme.primaryContainer
+                    ThemeMode.LIGHT -> MaterialTheme.colorScheme.tertiaryContainer
+                    ThemeMode.DARK -> MaterialTheme.colorScheme.secondaryContainer
+                },
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                label = "themeBtnContainer"
+            )
+            val themeContent by animateColorAsState(
+                targetValue = when (controller.themeMode) {
+                    ThemeMode.SYSTEM -> MaterialTheme.colorScheme.onPrimaryContainer
+                    ThemeMode.LIGHT -> MaterialTheme.colorScheme.onTertiaryContainer
+                    ThemeMode.DARK -> MaterialTheme.colorScheme.onSecondaryContainer
+                },
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                label = "themeBtnContent"
+            )
+            val themeBorder by animateColorAsState(
+                targetValue = when (controller.themeMode) {
+                    ThemeMode.SYSTEM -> MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+                    ThemeMode.LIGHT -> MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f)
+                    ThemeMode.DARK -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.65f)
+                },
+                animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+                label = "themeBtnBorder"
+            )
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -104,23 +175,56 @@ fun SettingsScreen(controller: DaxTuneController) {
                 FilledTonalButton(
                     onClick = {
                         haptics.click()
+                        themeSpinStep += 1
                         controller.updateThemeMode(nextTheme)
                     },
-                    modifier = Modifier.height(38.dp),
+                    modifier = Modifier
+                        .height(38.dp)
+                        .graphicsLayer {
+                            scaleX = buttonScale.value
+                            scaleY = buttonScale.value
+                        }
+                        .animateContentSize(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()),
                     shapes = ButtonDefaults.shapes(),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                     colors = ButtonDefaults.filledTonalButtonColors(
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        containerColor = themeContainer,
+                        contentColor = themeContent
                     ),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.65f))
+                    border = BorderStroke(1.dp, themeBorder)
                 ) {
-                    Text(
-                        text = currentThemeLabel,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        ThemeModeGlyph(
+                            mode = controller.themeMode,
+                            color = themeContent,
+                            modifier = Modifier
+                                .size(16.dp)
+                                .graphicsLayer { rotationZ = iconRotation }
+                        )
+                        AnimatedContent(
+                            targetState = controller.themeMode,
+                            transitionSpec = {
+                                (slideInVertically { it / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically { -it / 2 } + fadeOut())
+                            },
+                            label = "themeLabelTransition"
+                        ) { mode ->
+                            val label = when (mode) {
+                                ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+                                ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+                                ThemeMode.DARK -> stringResource(R.string.theme_dark)
+                            }
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -231,6 +335,74 @@ fun SettingsScreen(controller: DaxTuneController) {
         }
 
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun ThemeModeGlyph(
+    mode: ThemeMode,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val s = size.minDimension
+        val c = Offset(size.width / 2f, size.height / 2f)
+        val sw = s * 0.12f
+        val stroke = Stroke(width = sw, cap = StrokeCap.Round)
+        when (mode) {
+            ThemeMode.SYSTEM -> {
+                val r = s * 0.38f
+                drawCircle(color = color, radius = r, center = c, style = stroke)
+                drawArc(
+                    color = color,
+                    startAngle = -90f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(c.x - r, c.y - r),
+                    size = Size(r * 2f, r * 2f)
+                )
+            }
+            ThemeMode.LIGHT -> {
+                drawCircle(color = color, radius = s * 0.22f, center = c)
+                val inner = s * 0.34f
+                val outer = s * 0.46f
+                for (i in 0 until 8) {
+                    val rad = (i * 45.0) * PI / 180.0
+                    val dx = cos(rad).toFloat()
+                    val dy = sin(rad).toFloat()
+                    drawLine(
+                        color = color,
+                        start = Offset(c.x + dx * inner, c.y + dy * inner),
+                        end = Offset(c.x + dx * outer, c.y + dy * outer),
+                        strokeWidth = sw,
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+            ThemeMode.DARK -> {
+                val r = s * 0.38f
+                val path = Path().apply {
+                    moveTo(c.x + r * 0.25f, c.y - r * 0.92f)
+                    cubicTo(
+                        c.x - r * 0.85f, c.y - r * 0.72f,
+                        c.x - r * 0.85f, c.y + r * 0.82f,
+                        c.x + r * 0.38f, c.y + r * 0.88f
+                    )
+                    cubicTo(
+                        c.x + r * 0.76f, c.y + r * 0.88f,
+                        c.x + r * 0.96f, c.y + r * 0.56f,
+                        c.x + r * 0.92f, c.y + r * 0.30f
+                    )
+                    cubicTo(
+                        c.x + r * 0.16f, c.y + r * 0.42f,
+                        c.x - r * 0.22f, c.y - r * 0.26f,
+                        c.x + r * 0.25f, c.y - r * 0.92f
+                    )
+                    close()
+                }
+                drawPath(path = path, color = color)
+            }
+        }
     }
 }
 

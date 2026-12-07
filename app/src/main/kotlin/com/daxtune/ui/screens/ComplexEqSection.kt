@@ -63,6 +63,7 @@ import com.daxtune.core.model.PeqFilter
 import com.daxtune.core.model.PeqFilterType
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.ComplexEqEditorCanvas
+import com.daxtune.ui.charts.EqualizerCardHeader
 import com.daxtune.ui.components.ExpressiveActionButtonGroup
 import com.daxtune.ui.components.ExpressiveActionItem
 import com.daxtune.ui.components.ExpressiveButtonStyle
@@ -70,6 +71,7 @@ import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -111,9 +113,26 @@ fun ComplexEqSection(
     }
 
     var selectedFilterId by remember(tuningName) { mutableStateOf(state.filters.firstOrNull()?.id) }
+    var isLocked by remember { mutableStateOf(false) }
     var showPhaseCurve by remember { mutableStateOf(false) }
     var drawChannelMode by remember { mutableStateOf(PeqChannel.BOTH) }
     var showAutoEqSheet by remember { mutableStateOf(false) }
+
+    val hasAnyChanges = remember(state, selectedTuning, baseTuning, hasOemCurve) {
+        val defaultBase = if (hasOemCurve) ComplexEqBaseMode.OVERLAY_OEM else ComplexEqBaseMode.FLAT
+        val stateModified = state.baseMode != defaultBase ||
+            state.phaseMode != ComplexEqPhaseMode.LINEAR ||
+            abs(state.preampDb) > 0.01f ||
+            abs(state.delayRightMs) > 0.01f ||
+            state.filters != ComplexEqTuningState.defaultFilters() ||
+            state.drawLeftDb.any { abs(it) > 0.01f } ||
+            state.drawRightDb.any { abs(it) > 0.01f }
+        val xmlModified = baseTuning != null && (
+            selectedTuning.params["complex-equalizer-tuning-left"]?.value != baseTuning.params["complex-equalizer-tuning-left"]?.value ||
+                selectedTuning.params["complex-equalizer-tuning-right"]?.value != baseTuning.params["complex-equalizer-tuning-right"]?.value
+            )
+        stateModified || xmlModified
+    }
 
     LaunchedEffect(state.filters) {
         if (selectedFilterId == null || state.filters.none { it.id == selectedFilterId }) {
@@ -164,27 +183,25 @@ fun ComplexEqSection(
         maxOf(compiled.leftDb.maxOrNull() ?: 0f, compiled.rightDb.maxOrNull() ?: 0f)
     }
 
-    // === CARD 1: Master Switch + Mode Toggle + Interactive 77-Bin Graph ===
+    // === CARD 1: Unified Header (PEQ + Reset + Lock + Switch) + Mode Toggle + Interactive 77-Bin Graph ===
     PeqCard {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = "PEQ",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            Switch(
-                checked = ceqEnabled,
-                onCheckedChange = { checked ->
-                    haptics.toggle(checked)
-                    controller.updateTuningParam(tuningName, "complex-equalizer-enable", checked.toString())
+        EqualizerCardHeader(
+            title = "PEQ",
+            checked = ceqEnabled,
+            onCheckedChange = { checked ->
+                controller.updateTuningParam(tuningName, "complex-equalizer-enable", checked.toString())
+            },
+            canReset = hasAnyChanges,
+            onReset = {
+                if (hasOemCurve) {
+                    controller.resetComplexEqToOem(tuningName)
+                } else {
+                    controller.resetComplexEqToFlat(tuningName)
                 }
-            )
-        }
+            },
+            isLocked = isLocked,
+            onLockToggle = { isLocked = it }
+        )
 
         ExpressiveConnectedToggleGroup(
             options = listOf(
@@ -257,6 +274,7 @@ fun ComplexEqSection(
             filters = state.filters,
             selectedFilterId = selectedFilterId,
             enabled = ceqEnabled,
+            isLocked = isLocked,
             showPhase = showPhaseCurve,
             onSelectFilter = { selectedFilterId = it },
             onDragFilter = { id, newFreq, newGain, isFinal ->
@@ -340,6 +358,7 @@ fun ComplexEqSection(
                 }
                 if (state.filters.size < ComplexEqEngine.MAX_FILTERS) {
                     FilledTonalButton(
+                        enabled = !isLocked,
                         onClick = {
                             haptics.click()
                             val nextId = (state.filters.maxOfOrNull { it.id } ?: 0L) + 1L
@@ -354,6 +373,7 @@ fun ComplexEqSection(
                     }
                 }
                 OutlinedButton(
+                    enabled = !isLocked,
                     onClick = {
                         haptics.click()
                         showAutoEqSheet = true
@@ -374,6 +394,7 @@ fun ComplexEqSection(
                     options = types.map { it.shortCode },
                     selectedIndex = types.indexOf(active.type).coerceAtLeast(0),
                     onSelected = { idx ->
+                        if (isLocked) return@ExpressiveConnectedToggleGroup
                         val newType = types[idx]
                         val updated = state.filters.map { if (it.id == active.id) it.copy(type = newType) else it }
                         pushState(state.copy(filters = updated))
@@ -391,6 +412,7 @@ fun ComplexEqSection(
                         channels.forEach { ch ->
                             FilterChip(
                                 selected = active.channel == ch,
+                                enabled = !isLocked,
                                 onClick = {
                                     haptics.click()
                                     val updated = state.filters.map { if (it.id == active.id) it.copy(channel = ch) else it }
@@ -404,6 +426,7 @@ fun ComplexEqSection(
                     Spacer(Modifier.weight(1f))
                     Switch(
                         checked = active.enabled,
+                        enabled = !isLocked,
                         onCheckedChange = { en ->
                             haptics.toggle(en)
                             val updated = state.filters.map { if (it.id == active.id) it.copy(enabled = en) else it }
@@ -412,6 +435,7 @@ fun ComplexEqSection(
                     )
                     if (state.filters.size > 1) {
                         TextButton(
+                            enabled = !isLocked,
                             onClick = {
                                 haptics.click()
                                 val remaining = state.filters.filterNot { it.id == active.id }
@@ -436,6 +460,7 @@ fun ComplexEqSection(
                     valueText = if (active.freqHz >= 1000f) "${"%.2f".format(Locale.US, active.freqHz / 1000f)} kHz" else "${active.freqHz.roundToInt()} Hz",
                     value = curLogF,
                     valueRange = minLogF..maxLogF,
+                    enabled = !isLocked,
                     onValueChange = { logV ->
                         val hz = exp(logV.toDouble()).toFloat()
                             .let { if (it < 200f) it.roundToInt().toFloat() else (it / 5f).roundToInt() * 5f }
@@ -455,6 +480,7 @@ fun ComplexEqSection(
                         valueText = "${"%+.1f".format(Locale.US, active.gainDb)} dB",
                         value = active.gainDb,
                         valueRange = ComplexEqEngine.MIN_GAIN_DB..ComplexEqEngine.MAX_GAIN_DB,
+                        enabled = !isLocked,
                         onValueChange = { db ->
                             val snapped = (db * 10f).roundToInt() / 10f
                             val updated = state.filters.map { if (it.id == active.id) it.copy(gainDb = snapped) else it }
@@ -475,6 +501,7 @@ fun ComplexEqSection(
                     valueText = "${"%.2f".format(Locale.US, active.q)}",
                     value = curLogQ,
                     valueRange = minLogQ..maxLogQ,
+                    enabled = !isLocked,
                     onValueChange = { logQ ->
                         val q = (exp(logQ.toDouble()).toFloat() * 100f).roundToInt() / 100f
                         val clampedQ = q.coerceIn(ComplexEqEngine.MIN_Q, ComplexEqEngine.MAX_Q)
@@ -509,6 +536,7 @@ fun ComplexEqSection(
                     ExpressiveActionItem(
                         label = stringResource(R.string.ceq_draw_smooth),
                         style = ExpressiveButtonStyle.TONAL,
+                        enabled = !isLocked,
                         onClick = {
                             val smL = ComplexEqEngine.smoothDrawCurve(state.drawLeftDb)
                             val smR = if (state.drawLinked) smL else ComplexEqEngine.smoothDrawCurve(state.drawRightDb)
@@ -518,6 +546,7 @@ fun ComplexEqSection(
                     ExpressiveActionItem(
                         label = stringResource(R.string.ceq_draw_clear),
                         style = ExpressiveButtonStyle.OUTLINED,
+                        enabled = !isLocked,
                         onClick = {
                             val zero = List(ComplexEqEngine.BIN_COUNT) { 0f }
                             val nextL = if (drawChannelMode == PeqChannel.RIGHT) state.drawLeftDb else zero
@@ -540,7 +569,7 @@ fun ComplexEqSection(
             fontWeight = FontWeight.SemiBold
         )
 
-        // Phase response mode: Linear (0 deg) vs Minimum Phase
+        // Phase response mode: Linear vs Minimum Phase
         ExpressiveConnectedToggleGroup(
             options = listOf(
                 stringResource(R.string.ceq_phase_linear),
@@ -548,6 +577,7 @@ fun ComplexEqSection(
             ),
             selectedIndex = if (state.phaseMode == ComplexEqPhaseMode.LINEAR) 0 else 1,
             onSelected = { idx ->
+                if (isLocked) return@ExpressiveConnectedToggleGroup
                 val pm = if (idx == 0) ComplexEqPhaseMode.LINEAR else ComplexEqPhaseMode.MINIMUM
                 pushState(state.copy(phaseMode = pm))
             }
@@ -562,6 +592,7 @@ fun ComplexEqSection(
                 ),
                 selectedIndex = if (state.baseMode == ComplexEqBaseMode.FLAT) 0 else 1,
                 onSelected = { idx ->
+                    if (isLocked) return@ExpressiveConnectedToggleGroup
                     val bm = if (idx == 0) ComplexEqBaseMode.FLAT else ComplexEqBaseMode.OVERLAY_OEM
                     pushState(state.copy(baseMode = bm))
                 }
@@ -586,6 +617,7 @@ fun ComplexEqSection(
                         fontFamily = FontFamily.Monospace
                     )
                     TextButton(
+                        enabled = !isLocked,
                         onClick = {
                             haptics.click()
                             val suggested = ComplexEqEngine.suggestAutoPreampDb(state, oemLeftRaw, oemRightRaw)
@@ -598,6 +630,7 @@ fun ComplexEqSection(
             }
             ExpressiveSlider(
                 value = state.preampDb,
+                enabled = !isLocked,
                 onValueChange = { v ->
                     val snapped = (v * 10f).roundToInt() / 10f
                     pushState(state.copy(preampDb = snapped), persist = false)
@@ -618,58 +651,13 @@ fun ComplexEqSection(
             valueText = delayLabel,
             value = state.delayRightMs,
             valueRange = ComplexEqEngine.MIN_DELAY_MS..ComplexEqEngine.MAX_DELAY_MS,
+            enabled = !isLocked,
             onValueChange = { v ->
                 val snapped = (v * 20f).roundToInt() / 20f
                 pushState(state.copy(delayRightMs = snapped), persist = false)
             },
             onValueChangeFinished = { pushState(state, persist = true, sendLive = true) }
         )
-
-        HorizontalDivider()
-
-        if (hasOemCurve) {
-            ExpressiveActionButtonGroup(
-                items = listOf(
-                    ExpressiveActionItem(
-                        label = stringResource(R.string.ceq_reset_filters),
-                        style = ExpressiveButtonStyle.OUTLINED,
-                        isDestructive = true,
-                        onClick = {
-                            val cleared = state.copy(
-                                preampDb = 0f,
-                                delayRightMs = 0f,
-                                filters = ComplexEqTuningState.defaultFilters(),
-                                drawLeftDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
-                                drawRightDb = List(ComplexEqEngine.BIN_COUNT) { 0f }
-                            )
-                            pushState(cleared, persist = true, sendLive = true)
-                        }
-                    ),
-                    ExpressiveActionItem(
-                        label = stringResource(R.string.ceq_restore_stock),
-                        style = ExpressiveButtonStyle.TONAL,
-                        isDestructive = true,
-                        onClick = {
-                            controller.resetComplexEqToOem(tuningName)
-                        }
-                    )
-                ),
-                height = 42.dp,
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
-            )
-        } else {
-            OutlinedButton(
-                onClick = {
-                    haptics.reset()
-                    controller.resetComplexEqToFlat(tuningName)
-                },
-                modifier = Modifier.fillMaxWidth().height(42.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
-                shape = RoundedCornerShape(50)
-            ) {
-                Text(stringResource(R.string.ceq_reset_all), maxLines = 1)
-            }
-        }
     }
 
     if (showAutoEqSheet) {
@@ -741,6 +729,7 @@ private fun PeqSliderRow(
     valueText: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
+    enabled: Boolean = true,
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
@@ -758,6 +747,7 @@ private fun PeqSliderRow(
         }
         ExpressiveSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
+            enabled = enabled,
             onValueChange = onValueChange,
             valueRange = valueRange,
             onValueChangeFinished = onValueChangeFinished

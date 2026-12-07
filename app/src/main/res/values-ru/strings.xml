@@ -188,18 +188,15 @@
     <string name="ceq_gain">Усиление</string>
     <string name="ceq_q_factor">Добротность Q</string>
     <string name="ceq_draw_smooth">Сгладить</string>
-    <string name="ceq_draw_clear">Сброс (0 dB)</string>
+    <string name="ceq_draw_clear">Очистить</string>
     <string name="ceq_dsp_phase_title">Фаза и предусиление</string>
-    <string name="ceq_phase_linear">Линейная (0°)</string>
-    <string name="ceq_phase_minimum">Минимальная фаза</string>
+    <string name="ceq_phase_linear">Линейная</string>
+    <string name="ceq_phase_minimum">Минимальная</string>
     <string name="ceq_base_flat">Заменять OEM</string>
     <string name="ceq_base_oem">Поверх OEM</string>
     <string name="ceq_preamp">Предусиление</string>
     <string name="ceq_auto">Авто</string>
     <string name="ceq_delay_lr">Задержка L/R</string>
-    <string name="ceq_reset_filters">Сбросить</string>
-    <string name="ceq_restore_stock">Вернуть сток</string>
-    <string name="ceq_reset_all">Сбросить всё</string>
     <string name="ceq_autoeq_title">Импорт / экспорт AutoEQ</string>
     <string name="ceq_autoeq_found">Найдено фильтров: %1$d</string>
 </resources>

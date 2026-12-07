@@ -26,6 +26,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import com.daxtune.ui.components.ExpressiveActionButtonGroup
@@ -82,7 +83,7 @@ data class CurvePoint(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DspCurveCanvas(
-    title: String,
+    title: String = "",
     workingPoints: List<CurvePoint>,
     basePoints: List<CurvePoint>,
     minRaw: Int,
@@ -91,13 +92,16 @@ fun DspCurveCanvas(
     accentColor: Color = MaterialTheme.colorScheme.primary,
     onPointChanged: (index: Int, newRaw: Int) -> Unit,
     onResetAll: (() -> Unit)? = null,
+    showHeader: Boolean = true,
+    externalLocked: Boolean? = null,
     modifier: Modifier = Modifier
 ) {
     if (workingPoints.isEmpty()) return
 
     val haptics = rememberDaxHaptics()
     var selectedIndex by remember(workingPoints.size) { mutableIntStateOf(0) }
-    var isLocked by remember { mutableStateOf(false) }
+    var internalLocked by remember { mutableStateOf(false) }
+    val isLocked = externalLocked ?: internalLocked
     var isDraggingNode by remember { mutableStateOf(false) }
     val safeIndex = selectedIndex.coerceIn(0, workingPoints.lastIndex)
     val selectedPoint = workingPoints[safeIndex]
@@ -184,90 +188,15 @@ fun DspCurveCanvas(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Expressive Header Row: Title + crisp circular Reset & Lock icon buttons
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.weight(1f)
+        if (showHeader) {
+            EqualizerCardHeader(
+                title = title,
+                canReset = hasAnyChanges,
+                onReset = onResetAll,
+                isLocked = isLocked,
+                onLockToggle = { internalLocked = it },
+                modifier = Modifier.padding(bottom = 12.dp)
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (onResetAll != null) {
-                    CircularChartIconButton(
-                        active = false,
-                        enabled = hasAnyChanges,
-                        onClick = {
-                            haptics.reset()
-                            onResetAll()
-                        }
-                    ) { iconColor ->
-                        // Clean Material-style counter-clockwise reset arrow (↺)
-                        Canvas(modifier = Modifier.size(18.dp)) {
-                            val s = size.minDimension
-                            val sw = s * 0.115f
-                            val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                            // Open circular arc from 220° sweeping +290° clockwise back to top-left
-                            drawArc(
-                                color = iconColor,
-                                startAngle = -140f,
-                                sweepAngle = 290f,
-                                useCenter = false,
-                                topLeft = Offset(s * 0.16f, s * 0.16f),
-                                size = Size(s * 0.68f, s * 0.68f),
-                                style = stroke
-                            )
-                            // Clean chevron arrowhead at top-left start of arc
-                            val tip = Offset(s * 0.22f, s * 0.28f)
-                            val arrowPath = Path().apply {
-                                moveTo(tip.x + s * 0.02f, tip.y - s * 0.17f)
-                                lineTo(tip.x - s * 0.04f, tip.y + s * 0.04f)
-                                lineTo(tip.x + s * 0.19f, tip.y + s * 0.03f)
-                            }
-                            drawPath(arrowPath, color = iconColor, style = stroke)
-                        }
-                    }
-                }
-                CircularChartIconButton(
-                    active = isLocked,
-                    enabled = true,
-                    onClick = {
-                        val next = !isLocked
-                        haptics.toggle(next)
-                        isLocked = next
-                    }
-                ) { iconColor ->
-                    Canvas(modifier = Modifier.size(18.dp)) {
-                        val w = size.width
-                        val h = size.height
-                        val sw = w * 0.115f
-                        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        drawRoundRect(
-                            color = iconColor,
-                            topLeft = Offset(w * 0.20f, h * 0.47f),
-                            size = Size(w * 0.60f, h * 0.40f),
-                            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-                            style = stroke
-                        )
-                        val shackleLift = if (isLocked) 0f else -h * 0.07f
-                        drawArc(
-                            color = iconColor,
-                            startAngle = 180f,
-                            sweepAngle = if (isLocked) 180f else 140f,
-                            useCenter = false,
-                            topLeft = Offset(w * 0.30f, h * 0.18f + shackleLift),
-                            size = Size(w * 0.40f, h * 0.40f),
-                            style = stroke
-                        )
-                    }
-                }
-            }
         }
 
         // Framed Rounded Chart Surface
@@ -619,6 +548,115 @@ fun DspCurveCanvas(
                             style = MaterialTheme.typography.labelSmall,
                             fontFamily = FontFamily.Monospace
                         )
+                    }
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Unified expressive header shared by GEQ, PEQ, IEQ, Audio Optimizer, and Regulator cards:
+ * clean title on the left, circular Reset + Lock buttons and optional master Switch on the right.
+ */
+@Composable
+fun EqualizerCardHeader(
+    title: String,
+    canReset: Boolean,
+    onReset: (() -> Unit)?,
+    isLocked: Boolean,
+    onLockToggle: (Boolean) -> Unit,
+    checked: Boolean? = null,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberDaxHaptics()
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f)
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onReset != null) {
+                CircularChartIconButton(
+                    active = false,
+                    enabled = canReset,
+                    onClick = {
+                        haptics.reset()
+                        onReset()
+                    }
+                ) { iconColor ->
+                    Canvas(modifier = Modifier.size(18.dp)) {
+                        val s = size.minDimension
+                        val sw = s * 0.115f
+                        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                        drawArc(
+                            color = iconColor,
+                            startAngle = -140f,
+                            sweepAngle = 290f,
+                            useCenter = false,
+                            topLeft = Offset(s * 0.16f, s * 0.16f),
+                            size = Size(s * 0.68f, s * 0.68f),
+                            style = stroke
+                        )
+                        val tip = Offset(s * 0.22f, s * 0.28f)
+                        val arrowPath = Path().apply {
+                            moveTo(tip.x + s * 0.02f, tip.y - s * 0.17f)
+                            lineTo(tip.x - s * 0.04f, tip.y + s * 0.04f)
+                            lineTo(tip.x + s * 0.19f, tip.y + s * 0.03f)
+                        }
+                        drawPath(arrowPath, color = iconColor, style = stroke)
+                    }
+                }
+            }
+            CircularChartIconButton(
+                active = isLocked,
+                enabled = true,
+                onClick = {
+                    val next = !isLocked
+                    haptics.toggle(next)
+                    onLockToggle(next)
+                }
+            ) { iconColor ->
+                Canvas(modifier = Modifier.size(18.dp)) {
+                    val w = size.width
+                    val h = size.height
+                    val sw = w * 0.115f
+                    val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    drawRoundRect(
+                        color = iconColor,
+                        topLeft = Offset(w * 0.20f, h * 0.47f),
+                        size = Size(w * 0.60f, h * 0.40f),
+                        cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                        style = stroke
+                    )
+                    val shackleLift = if (isLocked) 0f else -h * 0.07f
+                    drawArc(
+                        color = iconColor,
+                        startAngle = 180f,
+                        sweepAngle = if (isLocked) 180f else 140f,
+                        useCenter = false,
+                        topLeft = Offset(w * 0.30f, h * 0.18f + shackleLift),
+                        size = Size(w * 0.40f, h * 0.40f),
+                        style = stroke
+                    )
+                }
+            }
+            if (checked != null && onCheckedChange != null) {
+                Switch(
+                    checked = checked,
+                    onCheckedChange = { next ->
+                        haptics.toggle(next)
+                        onCheckedChange(next)
                     }
                 )
             }

@@ -78,6 +78,7 @@ fun ComplexEqEditorCanvas(
     filters: List<PeqFilter>,
     selectedFilterId: Long?,
     enabled: Boolean,
+    isLocked: Boolean = false,
     showPhase: Boolean,
     onSelectFilter: (Long) -> Unit,
     onDragFilter: (id: Long, freqHz: Float, gainDb: Float, isFinal: Boolean) -> Unit,
@@ -117,6 +118,7 @@ fun ComplexEqEditorCanvas(
     val currentMode by rememberUpdatedState(mode)
     val currentFilters by rememberUpdatedState(filters)
     val currentSelectedId by rememberUpdatedState(selectedFilterId)
+    val currentLocked by rememberUpdatedState(isLocked)
     val currentAxisBound by rememberUpdatedState(maxAbsCurve)
     val currentOnSelect by rememberUpdatedState(onSelectFilter)
     val currentOnDragFilter by rememberUpdatedState(onDragFilter)
@@ -230,7 +232,10 @@ fun ComplexEqEditorCanvas(
             .height(220.dp),
         shape = RoundedCornerShape(20.dp),
         color = surfaceBg,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        border = BorderStroke(
+            width = 1.5.dp,
+            color = leftColor.copy(alpha = if (isLocked) 0.25f else 0.55f)
+        )
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Canvas(
@@ -269,11 +274,12 @@ fun ComplexEqEditorCanvas(
                                 }
 
                                 if (hitFilter != null) {
-                                    down.consume()
                                     val dragId = hitFilter.id
                                     if (currentSelectedId != dragId) {
                                         currentOnSelect(dragId)
                                     }
+                                    if (currentLocked) return@awaitEachGesture
+                                    down.consume()
                                     haptics.tick()
                                     var lastFreq = hitFilter.freqHz
                                     var lastGain = hitFilter.gainDb
@@ -304,6 +310,7 @@ fun ComplexEqEditorCanvas(
                                     cursorXFrac = null
                                 }
                             } else {
+                                if (currentLocked) return@awaitEachGesture
                                 // DRAW mode: direct 77-bin sculpt with linear interpolation across fast swipes
                                 down.consume()
                                 haptics.tick()

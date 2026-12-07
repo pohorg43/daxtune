@@ -47,6 +47,7 @@ import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
+import com.daxtune.ui.charts.EqualizerCardHeader
 import com.daxtune.ui.components.DolbyRouteAndProfileSelector
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
@@ -74,6 +75,9 @@ fun TunerScreen(controller: DaxTuneController) {
 
     val haptics = rememberDaxHaptics()
     var section by remember { mutableStateOf(TunerSection.EQ) }
+    var geqLocked by remember { mutableStateOf(false) }
+    var ieqLocked by remember { mutableStateOf(false) }
+    var optimizerLocked by remember { mutableStateOf(false) }
     var linkOptimizerChannels by remember { mutableStateOf(false) }
     var editRightChannel by remember { mutableStateOf(false) }
     var selectedMbdrcBand by remember { mutableIntStateOf(0) }
@@ -133,25 +137,33 @@ fun TunerScreen(controller: DaxTuneController) {
                 val spec = ParameterRegistry.findByTag("graphic-equalizer-bands")
                 val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -384) else (spec?.standardMin ?: -192)
                 val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 384) else (spec?.standardMax ?: 192)
+                val geqHasChanges = remember(geq, baseGeq) {
+                    geq != null && baseGeq != null && geq.bands.indices.any { i ->
+                        baseGeq.bands.getOrNull(i)?.gainRaw != geq.bands[i].gainRaw
+                    }
+                }
 
                 ExpressiveTunerCard {
-                    if (ep != null) {
-                        BoolParamRow(
-                            label = "GEQ",
-                            checked = ep.getBool("graphic-equalizer-enable"),
-                            onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "graphic-equalizer-enable", it.toString()) }
-                        )
-                    }
+                    EqualizerCardHeader(
+                        title = "GEQ",
+                        checked = ep?.getBool("graphic-equalizer-enable"),
+                        onCheckedChange = if (ep != null) {
+                            { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "graphic-equalizer-enable", it.toString()) }
+                        } else null,
+                        canReset = geqHasChanges,
+                        onReset = geq?.let { g -> { controller.resetGeqPreset(g.id) } },
+                        isLocked = geqLocked,
+                        onLockToggle = { geqLocked = it }
+                    )
                     if (geq != null) {
-                        if (ep != null) HorizontalDivider()
                         DspCurveCanvas(
-                            title = "GEQ (${selectedProfile?.name ?: ""})",
                             workingPoints = geq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
                             basePoints = baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
                             minRaw = minR,
                             maxRaw = maxR,
-                            onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) },
-                            onResetAll = { controller.resetGeqPreset(geq.id) }
+                            showHeader = false,
+                            externalLocked = geqLocked,
+                            onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) }
                         )
                     }
                 }
@@ -177,13 +189,28 @@ fun TunerScreen(controller: DaxTuneController) {
 
             TunerSection.IEQ -> {
                 val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
+                val activeIeqId = ep?.selectedIeqPresetId ?: workDoc.ieqPresets.firstOrNull()?.id
+                val activeIeq = workDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
+                val baseIeq = baseDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
+                val ieqHasChanges = remember(activeIeq, baseIeq) {
+                    activeIeq != null && baseIeq != null && activeIeq.bands.indices.any { i ->
+                        baseIeq.bands.getOrNull(i)?.gainRaw != activeIeq.bands[i].gainRaw
+                    }
+                }
+
                 ExpressiveTunerCard {
+                    EqualizerCardHeader(
+                        title = "IEQ",
+                        checked = ep?.getBool("ieq-enable"),
+                        onCheckedChange = if (ep != null) {
+                            { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-enable", it.toString()) }
+                        } else null,
+                        canReset = ieqHasChanges,
+                        onReset = activeIeq?.let { p -> { controller.resetIeqPreset(p.id) } },
+                        isLocked = ieqLocked,
+                        onLockToggle = { ieqLocked = it }
+                    )
                     if (ep != null) {
-                        BoolParamRow(
-                            label = "IEQ",
-                            checked = ep.getBool("ieq-enable"),
-                            onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-enable", it.toString()) }
-                        )
                         SliderParamRow(
                             label = "IEQ Amount",
                             rawValue = ep.getInt("ieq-amount", 5),
@@ -191,11 +218,6 @@ fun TunerScreen(controller: DaxTuneController) {
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-amount", it.toString()) }
                         )
                         if (workDoc.ieqPresets.isNotEmpty()) {
-                            Text(
-                                text = stringResource(R.string.tuner_ieq_preset),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                             val activeIeqIdx = workDoc.ieqPresets.indexOfFirst { it.id == ep.selectedIeqPresetId }
                             ExpressiveConnectedToggleGroup(
                                 options = workDoc.ieqPresets.map { ieqP ->
@@ -210,24 +232,17 @@ fun TunerScreen(controller: DaxTuneController) {
                             )
                         }
                     }
-                }
-
-                // Direct 20-Band IEQ Target Curve Editor
-                val activeIeqId = ep?.selectedIeqPresetId ?: workDoc.ieqPresets.firstOrNull()?.id
-                val activeIeq = workDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
-                val baseIeq = baseDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
-                if (activeIeq != null) {
-                    ExpressiveTunerCard {
+                    if (activeIeq != null) {
                         val ieqSpec = ParameterRegistry.findByTag("ieq-bands")!!
                         DspCurveCanvas(
-                            title = "${stringResource(R.string.tuner_ieq_curve)} (${activeIeq.name})",
                             workingPoints = activeIeq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
                             basePoints = baseIeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
                             minRaw = if (controller.expertModeUnlocked) ieqSpec.hardMin else ieqSpec.standardMin,
                             maxRaw = if (controller.expertModeUnlocked) ieqSpec.hardMax else ieqSpec.standardMax,
                             accentColor = MaterialTheme.colorScheme.secondary,
-                            onPointChanged = { idx, newRaw -> controller.updateIeqBand(activeIeq.id, idx, newRaw) },
-                            onResetAll = { controller.resetIeqPreset(activeIeq.id) }
+                            showHeader = false,
+                            externalLocked = ieqLocked,
+                            onPointChanged = { idx, newRaw -> controller.updateIeqBand(activeIeq.id, idx, newRaw) }
                         )
                     }
                 }
@@ -238,12 +253,23 @@ fun TunerScreen(controller: DaxTuneController) {
                     val spec = ParameterRegistry.findByTag("audio-optimizer-bands")
                     val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -480) else (spec?.standardMin ?: -192)
                     val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 480) else (spec?.standardMax ?: 192)
+                    val optHasChanges = remember(selectedTuning.optimizerBands, baseTuning?.optimizerBands) {
+                        baseTuning != null && selectedTuning.optimizerBands.indices.any { i ->
+                            val cur = selectedTuning.optimizerBands[i]
+                            val base = baseTuning.optimizerBands.getOrNull(i)
+                            base?.gainLeftRaw != cur.gainLeftRaw || base?.gainRightRaw != cur.gainRightRaw
+                        }
+                    }
 
                     ExpressiveTunerCard {
-                        BoolParamRow(
-                            label = "Audio Optimizer",
+                        EqualizerCardHeader(
+                            title = "Audio Optimizer",
                             checked = selectedTuning.getBool("audio-optimizer-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "audio-optimizer-enable", it.toString()) }
+                            onCheckedChange = { controller.updateTuningParam(selectedTuning.name, "audio-optimizer-enable", it.toString()) },
+                            canReset = optHasChanges,
+                            onReset = { controller.resetOptimizerBands(selectedTuning.name) },
+                            isLocked = optimizerLocked,
+                            onLockToggle = { optimizerLocked = it }
                         )
                         val optModeIdx = when {
                             linkOptimizerChannels -> 0
@@ -269,7 +295,6 @@ fun TunerScreen(controller: DaxTuneController) {
                             height = 38.dp
                         )
                         DspCurveCanvas(
-                            title = "Audio Optimizer (${if (linkOptimizerChannels) "L+R" else if (editRightChannel) "R" else "L"})",
                             workingPoints = selectedTuning.optimizerBands.map {
                                 CurvePoint(it.frequencyHz, if (!linkOptimizerChannels && editRightChannel) it.gainRightRaw else it.gainLeftRaw)
                             },
@@ -278,6 +303,8 @@ fun TunerScreen(controller: DaxTuneController) {
                             }.orEmpty(),
                             minRaw = minR,
                             maxRaw = maxR,
+                            showHeader = false,
+                            externalLocked = optimizerLocked,
                             onPointChanged = { idx, newRaw ->
                                 val cur = selectedTuning.optimizerBands.getOrNull(idx) ?: return@DspCurveCanvas
                                 if (linkOptimizerChannels) {
@@ -287,8 +314,7 @@ fun TunerScreen(controller: DaxTuneController) {
                                 } else {
                                     controller.updateOptimizerBand(selectedTuning.name, idx, newRaw, cur.gainRightRaw)
                                 }
-                            },
-                            onResetAll = { controller.resetOptimizerBands(selectedTuning.name) }
+                            }
                         )
                     }
                 }
