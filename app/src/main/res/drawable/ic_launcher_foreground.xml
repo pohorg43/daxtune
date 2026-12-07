@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Subtle 0 dB dashed baseline -->
+    <path
+        android:pathData="M31,54h3.5 M39.5,54h3.5 M48,54h3.5 M56.5,54h3.5 M65,54h3.5 M73.5,54h3.5"
+        android:strokeAlpha="0.24"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.8" />
+
+    <!-- Clean smooth DSP Bezier EQ curve (no background rectangle) -->
+    <path
+        android:pathData="M31,58 C36,58 38,41 45.5,41 C53,41 55,67 62.5,67 C70,67 72,49 77,49"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.8">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="77"
+                android:endY="54"
+                android:startX="31"
+                android:startY="54"
+                android:type="linear">
+                <item
+                    android:color="#FFA5B4FC"
+                    android:offset="0.0" />
+                <item
+                    android:color="#FFFFFFFF"
+                    android:offset="0.48" />
+                <item
+                    android:color="#FF67E8F9"
+                    android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper EQ control node -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M45.5,41m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+    <path
+        android:fillColor="#FF3B2FA8"
+        android:pathData="M45.5,41m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+
+    <!-- Lower EQ control node -->
+    <path
+        android:fillColor="#FF67E8F9"
+        android:pathData="M62.5,67m-5.5,0a5.5,5.5 0,1 1,11 0a5.5,5.5 0,1 1,-11 0" />
+    <path
+        android:fillColor="#FF1E1B4B"
+        android:pathData="M62.5,67m-2.5,0a2.5,2.5 0,1 1,5 0a2.5,2.5 0,1 1,-5 0" />
+</vector>
