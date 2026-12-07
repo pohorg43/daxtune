@@ -1,5 +1,10 @@
 package com.daxtune.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,10 +21,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -29,23 +36,73 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
+import com.daxtune.core.model.SemanticPatch
 import com.daxtune.state.DaxTuneController
 
 @Composable
 fun PresetsScreen(controller: DaxTuneController) {
+    val context = LocalContext.current
     val diff = controller.currentDiff
-    val clipboard = LocalClipboardManager.current
+    val currentDevice = controller.currentDeviceLabel
+    val currentDax = controller.env?.daxVersion.orEmpty()
+
     var showSaveDialog by remember { mutableStateOf(false) }
     var showImportDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
     var importJsonInput by remember { mutableStateOf("") }
+
+    var exportCandidate by remember { mutableStateOf<SemanticPatch?>(null) }
+    var importPreview by remember { mutableStateOf<SemanticPatch?>(null) }
+    var pendingFileExportPatch by remember { mutableStateOf<SemanticPatch?>(null) }
+
+    val exportedSavedMsg = stringResource(R.string.preset_exported_file)
+    val copiedMsg = stringResource(R.string.preset_copied_json)
+    val invalidJsonMsg = stringResource(R.string.preset_invalid_json)
+
+    val createFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val patch = pendingFileExportPatch
+        pendingFileExportPatch = null
+        if (uri != null && patch != null) {
+            val ok = runCatching {
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(patch.toJson().toByteArray(Charsets.UTF_8))
+                }
+            }.isSuccess
+            if (ok) {
+                controller.showStatus(exportedSavedMsg)
+            }
+        }
+    }
+
+    val openFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            val raw = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
+            }.getOrNull()
+            val parsed = raw?.let { controller.parsePresetJson(it) }
+            if (parsed != null) {
+                importPreview = parsed
+            } else {
+                controller.showStatus(invalidJsonMsg)
+            }
+        }
+    }
+
+    fun copyToClipboard(label: String, text: String) {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, text))
+        controller.showStatus(copiedMsg)
+    }
 
     if (showSaveDialog) {
         AlertDialog(
@@ -53,20 +110,25 @@ fun PresetsScreen(controller: DaxTuneController) {
             shape = RoundedCornerShape(28.dp),
             title = { Text(stringResource(R.string.preset_save_title), fontWeight = FontWeight.Bold) },
             text = {
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = presetNameInput,
                     onValueChange = { presetNameInput = it },
                     label = { Text(stringResource(R.string.preset_name_hint)) },
                     shape = RoundedCornerShape(16.dp),
-                    singleLine = true
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    controller.saveCurrentAsPreset(presetNameInput)
-                    presetNameInput = ""
-                    showSaveDialog = false
-                }) { Text(stringResource(R.string.action_save)) }
+                Button(
+                    onClick = {
+                        controller.saveCurrentAsPreset(presetNameInput)
+                        presetNameInput = ""
+                        showSaveDialog = false
+                    },
+                    shape = RoundedCornerShape(50)
+                ) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
                 TextButton(onClick = { showSaveDialog = false }) { Text(stringResource(R.string.action_cancel)) }
@@ -80,23 +142,83 @@ fun PresetsScreen(controller: DaxTuneController) {
             shape = RoundedCornerShape(28.dp),
             title = { Text(stringResource(R.string.preset_import_title), fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = importJsonInput,
-                    onValueChange = { importJsonInput = it },
-                    label = { Text("JSON Diff") },
-                    shape = RoundedCornerShape(16.dp),
-                    maxLines = 8
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            showImportDialog = false
+                            openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+                        },
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.preset_import_from_file), fontWeight = FontWeight.SemiBold)
+                    }
+                    HorizontalDivider()
+                    @Suppress("DEPRECATION")
+                    OutlinedTextField(
+                        value = importJsonInput,
+                        onValueChange = { importJsonInput = it },
+                        label = { Text(stringResource(R.string.preset_paste_json_hint)) },
+                        shape = RoundedCornerShape(16.dp),
+                        maxLines = 7,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    controller.importPresetJson(importJsonInput)
-                    importJsonInput = ""
-                    showImportDialog = false
-                }) { Text(stringResource(R.string.action_import)) }
+                Button(
+                    onClick = {
+                        val parsed = controller.parsePresetJson(importJsonInput)
+                        importJsonInput = ""
+                        showImportDialog = false
+                        if (parsed != null) {
+                            importPreview = parsed
+                        } else {
+                            controller.showStatus(invalidJsonMsg)
+                        }
+                    },
+                    enabled = importJsonInput.isNotBlank(),
+                    shape = RoundedCornerShape(50)
+                ) { Text(stringResource(R.string.action_import)) }
             },
             dismissButton = {
                 TextButton(onClick = { showImportDialog = false }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
+
+    // Export Card Dialog (shows device & DAX compatibility info + Copy JSON / Save File)
+    val toExport = exportCandidate
+    if (toExport != null) {
+        PresetExportDialog(
+            patch = toExport,
+            currentDevice = currentDevice,
+            currentDax = currentDax,
+            onDismiss = { exportCandidate = null },
+            onCopyJson = {
+                copyToClipboard(toExport.name, toExport.toJson())
+                exportCandidate = null
+            },
+            onSaveFile = {
+                val safeName = toExport.name.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "daxtune_preset" }
+                pendingFileExportPatch = toExport
+                exportCandidate = null
+                createFileLauncher.launch("$safeName.daxtune.json")
+            }
+        )
+    }
+
+    // Import Compatibility Preview Card Dialog (checks hidden schema version + Device & DAX match!)
+    val toImport = importPreview
+    if (toImport != null) {
+        PresetImportCompatDialog(
+            patch = toImport,
+            currentDevice = currentDevice,
+            currentDax = currentDax,
+            onDismiss = { importPreview = null },
+            onConfirmImport = {
+                importPreview = null
+                controller.saveAndApplyImportedPreset(toImport)
             }
         )
     }
@@ -126,6 +248,7 @@ fun PresetsScreen(controller: DaxTuneController) {
             }
         }
 
+        // Current Pending Diff Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(26.dp),
@@ -144,8 +267,11 @@ fun PresetsScreen(controller: DaxTuneController) {
                         fontWeight = FontWeight.SemiBold
                     )
                     if (diff.entries.isNotEmpty()) {
-                        TextButton(onClick = { clipboard.setText(AnnotatedString(diff.toJson())) }) {
-                            Text(stringResource(R.string.action_copy_json))
+                        FilledTonalButton(
+                            onClick = { exportCandidate = diff },
+                            shape = RoundedCornerShape(50)
+                        ) {
+                            Text(stringResource(R.string.action_export))
                         }
                     }
                 }
@@ -167,6 +293,7 @@ fun PresetsScreen(controller: DaxTuneController) {
             }
         }
 
+        // Saved Presets Card
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(26.dp),
@@ -188,25 +315,41 @@ fun PresetsScreen(controller: DaxTuneController) {
                 } else {
                     controller.savedPresets.forEachIndexed { i, p ->
                         if (i > 0) HorizontalDivider()
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                Text(
-                                    text = "${p.entries.size} params",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                                    val metaParts = listOfNotNull(
+                                        stringResource(R.string.preset_params_count, p.entries.size),
+                                        p.deviceModel.takeIf { it.isNotBlank() },
+                                        p.daxVersion.takeIf { it.isNotBlank() }
+                                    ).joinToString(" • ")
+                                    Text(
+                                        text = metaParts,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
-                            Row {
-                                TextButton(onClick = { controller.applyPreset(p) }) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                TextButton(onClick = {
+                                    val mismatch = !p.isSchemaCompatible() ||
+                                        (p.deviceModel.isNotBlank() && currentDevice.isNotBlank() && !p.deviceModel.equals(currentDevice, true)) ||
+                                        (p.daxVersion.isNotBlank() && currentDax.isNotBlank() && !p.daxVersion.equals(currentDax, true))
+                                    if (mismatch) {
+                                        importPreview = p
+                                    } else {
+                                        controller.applyPreset(p)
+                                    }
+                                }) {
                                     Text(stringResource(R.string.action_apply))
                                 }
-                                TextButton(onClick = { clipboard.setText(AnnotatedString(p.toJson())) }) {
-                                    Text("JSON")
+                                TextButton(onClick = { exportCandidate = p }) {
+                                    Text(stringResource(R.string.action_export))
                                 }
                                 TextButton(onClick = { controller.deletePreset(p) }) {
                                     Text(stringResource(R.string.action_delete), color = MaterialTheme.colorScheme.error)
@@ -218,5 +361,201 @@ fun PresetsScreen(controller: DaxTuneController) {
             }
         }
         Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun PresetExportDialog(
+    patch: SemanticPatch,
+    currentDevice: String,
+    currentDax: String,
+    onDismiss: () -> Unit,
+    onCopyJson: () -> Unit,
+    onSaveFile: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(stringResource(R.string.preset_export_title), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                PresetCompatibilitySummaryCard(
+                    patch = patch,
+                    currentDevice = currentDevice,
+                    currentDax = currentDax
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onCopyJson,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.action_copy_json))
+                    }
+                    Button(
+                        onClick = onSaveFile,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(stringResource(R.string.preset_save_file))
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun PresetImportCompatDialog(
+    patch: SemanticPatch,
+    currentDevice: String,
+    currentDax: String,
+    onDismiss: () -> Unit,
+    onConfirmImport: () -> Unit
+) {
+    val compatible = patch.isSchemaCompatible()
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(28.dp),
+        title = { Text(patch.name, fontWeight = FontWeight.Bold) },
+        text = {
+            PresetCompatibilitySummaryCard(
+                patch = patch,
+                currentDevice = currentDevice,
+                currentDax = currentDax
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onConfirmImport,
+                enabled = compatible,
+                shape = RoundedCornerShape(50)
+            ) {
+                Text(stringResource(R.string.action_apply))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+        }
+    )
+}
+
+@Composable
+private fun PresetCompatibilitySummaryCard(
+    patch: SemanticPatch,
+    currentDevice: String,
+    currentDax: String
+) {
+    val schemaOk = patch.isSchemaCompatible()
+    val deviceKnown = patch.deviceModel.isNotBlank() && currentDevice.isNotBlank()
+    val deviceMatch = !deviceKnown || patch.deviceModel.equals(currentDevice, ignoreCase = true)
+    val daxKnown = patch.daxVersion.isNotBlank() && currentDax.isNotBlank()
+    val daxMatch = !daxKnown || patch.daxVersion.equals(currentDax, ignoreCase = true)
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            shape = RoundedCornerShape(20.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                CompatInfoRow(
+                    label = stringResource(R.string.preset_meta_params),
+                    value = patch.entries.size.toString(),
+                    highlightMismatch = false
+                )
+                CompatInfoRow(
+                    label = stringResource(R.string.preset_meta_device),
+                    value = patch.deviceModel.ifBlank { currentDevice.ifBlank { "—" } },
+                    highlightMismatch = !deviceMatch
+                )
+                CompatInfoRow(
+                    label = stringResource(R.string.preset_meta_dax),
+                    value = patch.daxVersion.ifBlank { currentDax.ifBlank { "—" } },
+                    highlightMismatch = !daxMatch
+                )
+            }
+        }
+
+        if (!schemaOk) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.preset_compat_schema_error),
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else if (!deviceMatch || !daxMatch) {
+            val warningRes = when {
+                !deviceMatch && !daxMatch -> R.string.preset_compat_warn_both
+                !deviceMatch -> R.string.preset_compat_warn_device
+                else -> R.string.preset_compat_warn_dax
+            }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(warningRes),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onTertiaryContainer,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
+        } else {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = stringResource(R.string.preset_compat_ok),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompatInfoRow(
+    label: String,
+    value: String,
+    highlightMismatch: Boolean
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelLarge,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            color = if (highlightMismatch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+        )
     }
 }

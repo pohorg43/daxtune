@@ -30,15 +30,32 @@ data class PatchEntry(
 data class SemanticPatch(
     val name: String,
     val baseSha256: String = "",
-    val entries: List<PatchEntry>
+    val entries: List<PatchEntry>,
+    val deviceModel: String = "",
+    val daxVersion: String = "",
+    val schemaVersion: Int = CURRENT_SCHEMA_VERSION,
+    val appVersionCode: Int = 0
 ) {
+    fun isSchemaCompatible(): Boolean =
+        schemaVersion in MIN_SUPPORTED_SCHEMA_VERSION..CURRENT_SCHEMA_VERSION
+
     /**
      * Zero-dependency compact JSON serializer for portable preset export/import.
      */
     fun toJson(): String {
         val sb = StringBuilder()
         sb.append("{\n")
+        sb.append("  \"schemaVersion\": ").append(schemaVersion).append(",\n")
+        if (appVersionCode > 0) {
+            sb.append("  \"appVersionCode\": ").append(appVersionCode).append(",\n")
+        }
         sb.append("  \"name\": \"").append(escapeJson(name)).append("\",\n")
+        if (deviceModel.isNotBlank()) {
+            sb.append("  \"deviceModel\": \"").append(escapeJson(deviceModel)).append("\",\n")
+        }
+        if (daxVersion.isNotBlank()) {
+            sb.append("  \"daxVersion\": \"").append(escapeJson(daxVersion)).append("\",\n")
+        }
         sb.append("  \"baseSha256\": \"").append(escapeJson(baseSha256)).append("\",\n")
         sb.append("  \"entries\": [\n")
         entries.forEachIndexed { idx, e ->
@@ -60,6 +77,8 @@ data class SemanticPatch(
     }
 
     companion object {
+        const val MIN_SUPPORTED_SCHEMA_VERSION = 1
+        const val CURRENT_SCHEMA_VERSION = 1
         fun diff(base: DaxDocument, modified: DaxDocument, name: String = "User Diff", baseSha256: String = ""): SemanticPatch {
             val entries = mutableListOf<PatchEntry>()
 
@@ -181,7 +200,12 @@ data class SemanticPatch(
         }
 
         fun fromJson(json: String): SemanticPatch {
+            val schemaVer = Regex("\"schemaVersion\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toIntOrNull()
+                ?: CURRENT_SCHEMA_VERSION
+            val appVer = Regex("\"appVersionCode\"\\s*:\\s*(\\d+)").find(json)?.groupValues?.get(1)?.toIntOrNull() ?: 0
             val name = Regex("\"name\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)?.let(::unescapeJson) ?: "Imported"
+            val deviceModel = Regex("\"deviceModel\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)?.let(::unescapeJson) ?: ""
+            val daxVersion = Regex("\"daxVersion\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)?.let(::unescapeJson) ?: ""
             val sha = Regex("\"baseSha256\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"").find(json)?.groupValues?.get(1)?.let(::unescapeJson) ?: ""
             val entries = mutableListOf<PatchEntry>()
             val objRegex = Regex("\\{[^{}]*\"t\"\\s*:\\s*\"([^\"]+)\"[^{}]*\\}")
@@ -201,7 +225,15 @@ data class SemanticPatch(
                     oldValue = map["o"]
                 )
             }
-            return SemanticPatch(name = name, baseSha256 = sha, entries = entries)
+            return SemanticPatch(
+                name = name,
+                baseSha256 = sha,
+                entries = entries,
+                deviceModel = deviceModel,
+                daxVersion = daxVersion,
+                schemaVersion = schemaVer,
+                appVersionCode = appVer
+            )
         }
 
         private fun escapeJson(s: String): String =

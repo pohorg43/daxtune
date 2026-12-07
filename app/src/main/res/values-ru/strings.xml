@@ -13,6 +13,7 @@
     <string name="action_collapse">Скрыть</string>
     <string name="settings_appearance">Оформление</string>
     <string name="settings_theme">Тема</string>
+    <string name="settings_theme_cycle_hint">Нажмите для смены: Системная / Светлая / Тёмная.</string>
     <string name="theme_system">Системная</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_light">Светлая</string>
@@ -51,7 +52,8 @@
     <string name="action_delete">Удалить</string>
     <string name="action_cancel">Отмена</string>
     <string name="action_copy_json">Копировать JSON</string>
-    <string name="action_remove_overlay">Удалить модуль zz_daxtune_overlay</string>
+    <string name="action_export">Экспорт</string>
+    <string name="action_remove_overlay">Удалить модуль</string>
 
     <string name="expert_mode_title">Режим эксперта (Риск для динамиков)</string>
     <string name="expert_mode_desc">Открывает защиту динамика (regulator-tuning), расширенные лимиты усиления и Raw Inspector.</string>
@@ -89,7 +91,8 @@
     <string name="tuner_section_virtualizer">Surround и Виртуализатор</string>
     <string name="tuner_section_hearing">Защита слуха</string>
     <string name="tuner_section_mi">Media Intelligence (MI)</string>
-    <string name="tuner_section_sibilance">Сибилянты и Stress</string>
+    <string name="tuner_section_sibilance_only">Подавление сибилянтов</string>
+    <string name="tuner_section_stress_only">Regulator Stress</string>
 
     <string name="props_title">Свойства Dolby</string>
     <string name="props_subtitle">Показывает системные свойства, которые реально используются аудиосервисами Dolby, и неактивные записи.</string>
@@ -122,7 +125,23 @@
 
     <string name="preset_save_title">Сохранить пресет</string>
     <string name="preset_name_hint">Название пресета</string>
-    <string name="preset_import_title">Импорт diff-пресета (JSON)</string>
+    <string name="preset_import_title">Импорт пресета</string>
+    <string name="preset_import_from_file">Выбрать JSON-файл…</string>
+    <string name="preset_paste_json_hint">Или вставьте JSON пресета</string>
+    <string name="preset_export_title">Экспорт пресета</string>
+    <string name="preset_save_file">Сохранить файл</string>
+    <string name="preset_exported_file">Пресет сохранён в файл</string>
+    <string name="preset_copied_json">JSON скопирован в буфер</string>
+    <string name="preset_invalid_json">Некорректный или пустой JSON пресета</string>
+    <string name="preset_params_count">Параметров: %1$d</string>
+    <string name="preset_meta_params">Параметров</string>
+    <string name="preset_meta_device">Устройство</string>
+    <string name="preset_meta_dax">Версия DAX</string>
+    <string name="preset_compat_ok">Устройство и версия DAX совпадают</string>
+    <string name="preset_compat_warn_device">Создано на другом устройстве — часть тюнингов может отличаться.</string>
+    <string name="preset_compat_warn_dax">Версия DAX отличается — часть параметров может быть пропущена.</string>
+    <string name="preset_compat_warn_both">Устройство и версия DAX не совпадают — проверьте звук после применения.</string>
+    <string name="preset_compat_schema_error">Формат конфигурации несовместим с этой версией приложения.</string>
     <string name="diff_section_title">Отличия от базы (%1$d)</string>
     <string name="diff_empty">Пока нет изменений.</string>
     <string name="saved_presets_title">Сохранённые пресеты</string>

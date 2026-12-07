@@ -78,6 +78,9 @@ class Dax3XmlAdapterTest {
         val patch = SemanticPatch(
             name = "Test Patch",
             baseSha256 = "abc123",
+            deviceModel = "OPLUS PAFM00",
+            daxVersion = "DAX3_3.8.5.20_r1",
+            appVersionCode = 1,
             entries = listOf(
                 PatchEntry(PatchTargetType.GEQ_BAND, "2", "0", "gain", "96", "80"),
                 PatchEntry(PatchTargetType.TUNING_PARAM, "speaker_music", "", "bass-enhancer-boost", "160", "112"),
@@ -86,11 +89,15 @@ class Dax3XmlAdapterTest {
             )
         )
 
-        // Verify portable JSON round-trip
+        // Verify portable JSON round-trip including hidden schema & device metadata
         val json = patch.toJson()
         val parsedPatch = SemanticPatch.fromJson(json)
         assertEquals(patch.entries.size, parsedPatch.entries.size)
         assertEquals("Test Patch", parsedPatch.name)
+        assertEquals("OPLUS PAFM00", parsedPatch.deviceModel)
+        assertEquals("DAX3_3.8.5.20_r1", parsedPatch.daxVersion)
+        assertEquals(1, parsedPatch.appVersionCode)
+        assertTrue(parsedPatch.isSchemaCompatible())
 
         // Apply losslessly and verify modified values + preserved OEM nodes
         val patchedXml = adapter.applyPatchLossless(sampleXml, parsedPatch)

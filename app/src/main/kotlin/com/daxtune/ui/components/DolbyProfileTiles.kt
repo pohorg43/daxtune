@@ -31,6 +31,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -141,8 +142,13 @@ fun DolbyRouteAndProfileSelector(
     var showProfileTiles by remember { mutableStateOf(true) }
     var showTuningSheet by remember { mutableStateOf(false) }
 
-    val defaultProfiles = remember(profiles) {
-        profiles.filter { it.group == "default" }.ifEmpty { profiles.take(4) }
+    // Only expose profiles selectable in system Dolby UI (core IDs 0..3: Dynamic, Movie, Music, Game),
+    // plus current active profile if an OEM selected another ID.
+    val defaultProfiles = remember(profiles, selectedProfileId) {
+        val core = profiles.filter { it.group == "default" && it.id in 0..3 }
+        val activeExtra = profiles.firstOrNull { it.id == selectedProfileId && core.none { c -> c.id == it.id } }
+        val combined = if (activeExtra != null) core + activeExtra else core
+        combined.ifEmpty { profiles.take(4) }
     }
     val activeProfile = defaultProfiles.firstOrNull { it.id == selectedProfileId } ?: defaultProfiles.firstOrNull()
     val activeTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
@@ -283,10 +289,12 @@ fun DolbyRouteAndProfileSelector(
         }
     }
 
-    // Modal Bottom Sheet for picking exact tuning cleanly
+    // Modal Bottom Sheet for picking exact tuning cleanly (always expanded so 3 speaker tunings never clip to 1!)
     if (showTuningSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showTuningSheet = false },
+            sheetState = sheetState,
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
         ) {
             Column(

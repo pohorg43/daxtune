@@ -17,7 +17,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -75,23 +75,43 @@ fun SettingsScreen(controller: DaxTuneController) {
     ) {
         // Appearance Card
         ExpressiveSettingsCard(title = stringResource(R.string.settings_appearance)) {
-            Text(
-                text = stringResource(R.string.settings_theme),
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium
-            )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    ThemeMode.SYSTEM to R.string.theme_system,
-                    ThemeMode.DARK to R.string.theme_dark,
-                    ThemeMode.LIGHT to R.string.theme_light
-                ).forEach { (mode, labelRes) ->
-                    FilterChip(
-                        selected = controller.themeMode == mode,
-                        onClick = { controller.updateThemeMode(mode) },
-                        shape = RoundedCornerShape(50),
-                        label = { Text(stringResource(labelRes)) }
+            val currentThemeLabel = when (controller.themeMode) {
+                ThemeMode.SYSTEM -> stringResource(R.string.theme_system)
+                ThemeMode.LIGHT -> stringResource(R.string.theme_light)
+                ThemeMode.DARK -> stringResource(R.string.theme_dark)
+            }
+            val nextTheme = when (controller.themeMode) {
+                ThemeMode.SYSTEM -> ThemeMode.LIGHT
+                ThemeMode.LIGHT -> ThemeMode.DARK
+                ThemeMode.DARK -> ThemeMode.SYSTEM
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_theme),
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium
                     )
+                    Text(
+                        text = stringResource(R.string.settings_theme_cycle_hint),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                FilledTonalButton(
+                    onClick = { controller.updateThemeMode(nextTheme) },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.filledTonalButtonColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                    ),
+                    border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                ) {
+                    Text(text = currentThemeLabel, fontWeight = FontWeight.SemiBold)
                 }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

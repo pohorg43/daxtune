@@ -715,27 +715,27 @@ object ParameterRegistry {
             xmlTag = "regulator-sibilance-suppress-enable",
             fourcc = DaxScale.fourccLe("rsse"),
             scope = ParamScope.TUNING,
-            category = ParamCategory.REGULATOR_PROTECTION,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
             unit = ParamUnit.BOOLEAN,
-            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            safetyTier = SafetyTier.STANDARD,
             hardMin = 0, hardMax = 1
         ),
         ParameterSpec(
             xmlTag = "regulator-sibilance-suppress-amounts-left",
             fourcc = FOURCC_RSSA,
             scope = ParamScope.TUNING,
-            category = ParamCategory.REGULATOR_PROTECTION,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
             unit = ParamUnit.INT_ARRAY,
-            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            safetyTier = SafetyTier.STANDARD,
             hardMin = -560, hardMax = 0
         ),
         ParameterSpec(
             xmlTag = "regulator-sibilance-suppress-amounts-right",
             fourcc = FOURCC_RSSA,
             scope = ParamScope.TUNING,
-            category = ParamCategory.REGULATOR_PROTECTION,
+            category = ParamCategory.VOLUME_AND_DYNAMICS,
             unit = ParamUnit.INT_ARRAY,
-            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            safetyTier = SafetyTier.STANDARD,
             hardMin = -560, hardMax = 0
         ),
 

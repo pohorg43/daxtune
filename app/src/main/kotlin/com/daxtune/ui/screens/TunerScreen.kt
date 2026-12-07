@@ -99,40 +99,6 @@ fun TunerScreen(controller: DaxTuneController) {
         }
 
         if (section != TunerSection.PROPS) {
-            // Live Preview Bar
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = stringResource(R.string.live_preview_title),
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Text(
-                            text = controller.lastLiveStatus ?: stringResource(R.string.live_preview_ready),
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Switch(
-                        checked = controller.livePreviewEnabled,
-                        onCheckedChange = { controller.livePreviewEnabled = it }
-                    )
-                }
-            }
-
             // Clean ColorOS-inspired + M3 Expressive Route, Tuning Sheet & 2x2 Native Dolby Profile Tiles
             val matchingTunings = workDoc.tunings.filter { it.endpointType == controller.selectedEndpoint }
             DolbyRouteAndProfileSelector(
@@ -874,7 +840,31 @@ fun TunerScreen(controller: DaxTuneController) {
                         )
                     }
 
-                    // Card 4: Media Intelligence (all 6 MI steering toggles)
+                    // Card 4: Sibilance Suppressor (De-Esser — safe standard DSP attenuation, no hardware risk)
+                    CollapsibleTunerCard(title = stringResource(R.string.tuner_section_sibilance_only)) {
+                        BoolParamRow(
+                            label = "Sibilance Suppressor",
+                            checked = selectedTuning.getBool("regulator-sibilance-suppress-enable"),
+                            onChecked = { controller.updateTuningParam(selectedTuning.name, "regulator-sibilance-suppress-enable", it.toString()) }
+                        )
+                        val sibL = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-left")
+                        val sibR = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-right")
+                        if (sibL.size == 6 && sibR.size == 6) {
+                            sibL.forEachIndexed { idx, v ->
+                                SliderParamRow(
+                                    label = "Sibilance Band ${idx + 1} (L+R)",
+                                    rawValue = v, minRaw = -560, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
+                                    onChanged = { nv ->
+                                        val nextL = sibL.toMutableList().apply { this[idx] = nv }
+                                        val nextR = sibR.toMutableList().apply { this[idx] = nv }
+                                        controller.updateSibilanceAmounts(selectedTuning.name, nextL, nextR)
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    // Card 5: Media Intelligence (all 6 MI steering toggles)
                     CollapsibleTunerCard(title = stringResource(R.string.tuner_section_mi)) {
                         BoolParamRow(
                             label = "MI IEQ Steering",
@@ -970,31 +960,10 @@ fun TunerScreen(controller: DaxTuneController) {
                         }
                     }
 
-                    // Sibilance Suppressor & Regulator Stress (collapsible)
-                    CollapsibleTunerCard(title = stringResource(R.string.tuner_section_sibilance)) {
-                        BoolParamRow(
-                            label = "Sibilance Suppressor",
-                            checked = selectedTuning.getBool("regulator-sibilance-suppress-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "regulator-sibilance-suppress-enable", it.toString()) }
-                        )
-                        val sibL = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-left")
-                        val sibR = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-right")
-                        if (sibL.size == 6 && sibR.size == 6) {
-                            sibL.forEachIndexed { idx, v ->
-                                SliderParamRow(
-                                    label = "Sibilance Band ${idx + 1} (L+R)",
-                                    rawValue = v, minRaw = -560, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { nv ->
-                                        val nextL = sibL.toMutableList().apply { this[idx] = nv }
-                                        val nextR = sibR.toMutableList().apply { this[idx] = nv }
-                                        controller.updateSibilanceAmounts(selectedTuning.name, nextL, nextR)
-                                    }
-                                )
-                            }
-                        }
-                        val stress = selectedTuning.getIntList("regulator-stress-amount")
-                        if (stress.size == 4) {
-                            HorizontalDivider()
+                    // Regulator Stress (collapsible, Expert hardware protection)
+                    val stress = selectedTuning.getIntList("regulator-stress-amount")
+                    if (stress.size == 4) {
+                        CollapsibleTunerCard(title = stringResource(R.string.tuner_section_stress_only)) {
                             stress.forEachIndexed { idx, v ->
                                 SliderParamRow(
                                     label = "Stress Amount #${idx + 1}",

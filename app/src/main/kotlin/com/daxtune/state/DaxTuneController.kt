@@ -10,6 +10,7 @@ import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.daxtune.BuildConfig
 import com.daxtune.core.model.BassMbdrcBand
 import com.daxtune.core.model.DapEffectPacketEncoder
 import com.daxtune.core.model.DaxDocument
@@ -94,13 +95,23 @@ class DaxTuneController(context: Context) {
     var savedPresets by mutableStateOf<List<SemanticPatch>>(emptyList())
         private set
 
+    val currentDeviceLabel: String = listOf(Build.MANUFACTURER, Build.MODEL)
+        .filter { it.isNotBlank() }
+        .joinToString(" ")
+        .trim()
+
     val currentDiff: SemanticPatch
         get() {
             val base = baseDocument ?: return SemanticPatch("Diff", entries = emptyList())
             val work = workingDocument ?: return SemanticPatch("Diff", entries = emptyList())
             val baseSha = if (useOemStockAsBase) env?.externalMod?.oemStockSha256.orEmpty()
             else env?.externalMod?.activeSha256.orEmpty()
-            return SemanticPatch.diff(base, work, name = "DaxTune Diff", baseSha256 = baseSha)
+            return SemanticPatch.diff(base, work, name = "DaxTune Diff", baseSha256 = baseSha).copy(
+                deviceModel = currentDeviceLabel,
+                daxVersion = env?.daxVersion.orEmpty(),
+                schemaVersion = SemanticPatch.CURRENT_SCHEMA_VERSION,
+                appVersionCode = BuildConfig.VERSION_CODE
+            )
         }
 
     fun updateThemeMode(mode: ThemeMode) {
@@ -469,7 +480,6 @@ class DaxTuneController(context: Context) {
     }
 
     fun updateSibilanceAmounts(tuningName: String, left: List<Int>, right: List<Int>) {
-        if (!expertModeUnlocked) return
         val doc = workingDocument ?: return
         val clampedL = left.map { it.coerceIn(-560, 0) }
         val clampedR = right.map { it.coerceIn(-560, 0) }
@@ -754,19 +764,31 @@ class DaxTuneController(context: Context) {
         statusBanner = "Applied preset '${patch.name}' (${patch.entries.size} params)"
     }
 
-    fun importPresetJson(json: String) {
-        val patch = runCatching { SemanticPatch.fromJson(json) }.getOrElse {
-            statusBanner = "Invalid preset JSON"
-            return
-        }
-        if (patch.entries.isEmpty()) {
-            statusBanner = "Preset JSON has 0 entries"
+    fun parsePresetJson(json: String): SemanticPatch? =
+        runCatching { SemanticPatch.fromJson(json) }.getOrNull()?.takeIf { it.entries.isNotEmpty() }
+
+    fun saveAndApplyImportedPreset(patch: SemanticPatch) {
+        if (!patch.isSchemaCompatible()) {
+            statusBanner = "Incompatible preset format (schema v${patch.schemaVersion})"
             return
         }
         val fileName = patch.name.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".json"
         File(presetsDir, fileName).writeText(patch.toJson())
         reloadSavedPresets()
         applyPreset(patch)
+    }
+
+    fun showStatus(message: String) {
+        statusBanner = message
+    }
+
+    fun importPresetJson(json: String) {
+        val patch = parsePresetJson(json)
+        if (patch == null) {
+            statusBanner = "Invalid preset JSON"
+            return
+        }
+        saveAndApplyImportedPreset(patch)
     }
 
     fun deletePreset(patch: SemanticPatch) {

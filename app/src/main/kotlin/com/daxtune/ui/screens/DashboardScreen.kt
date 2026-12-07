@@ -116,33 +116,34 @@ fun DashboardScreen(controller: DaxTuneController) {
             }
         }
 
-        // Primary Expressive Pill Actions: Apply & Reset
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Button(
-                onClick = {
-                    if (env?.daxTuneModuleInstalled == true) {
-                        controller.commitSystemless()
-                    } else {
-                        showFirstModuleWarning = true
-                    }
-                },
-                enabled = diffCount > 0 || env?.daxTuneModuleInstalled == true,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.weight(1f).height(48.dp)
+        // Primary Expressive Pill Actions: hidden on clean first launch (shown when edits exist or module installed)
+        AnimatedVisibility(visible = diffCount > 0 || env?.daxTuneModuleInstalled == true) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text(stringResource(R.string.action_commit), fontWeight = FontWeight.SemiBold)
-            }
-            OutlinedButton(
-                onClick = { controller.panicRestoreLive() },
-                shape = RoundedCornerShape(50),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                modifier = Modifier.weight(1f).height(48.dp)
-            ) {
-                Text(stringResource(R.string.action_panic_restore), fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = {
+                        if (env?.daxTuneModuleInstalled == true) {
+                            controller.commitSystemless()
+                        } else {
+                            showFirstModuleWarning = true
+                        }
+                    },
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text(stringResource(R.string.action_commit), fontWeight = FontWeight.SemiBold)
+                }
+                OutlinedButton(
+                    onClick = { controller.panicRestoreLive() },
+                    shape = RoundedCornerShape(50),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
+                    modifier = Modifier.weight(1f).height(48.dp)
+                ) {
+                    Text(stringResource(R.string.action_panic_restore), fontWeight = FontWeight.SemiBold)
+                }
             }
         }
 

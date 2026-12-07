@@ -23,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -38,6 +39,8 @@ import com.daxtune.core.root.PropValueKind
 import com.daxtune.core.root.PropVerificationStatus
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
+import com.daxtune.ui.components.ExpressiveSlider
+import kotlin.math.roundToInt
 
 @Composable
 fun DolbyPropsSection(controller: DaxTuneController) {
@@ -185,14 +188,8 @@ fun DolbyPropsSection(controller: DaxTuneController) {
             displayed.forEach { prop ->
                 DolbyPropCard(
                     prop = prop,
-                    onToggleBool = { enabled ->
-                        val nextVal = when (prop.valueKind) {
-                            PropValueKind.BOOL_TRUE_FALSE -> if (enabled) "true" else "false"
-                            else -> if (enabled) "1" else "0"
-                        }
-                        applyOrWarn(prop.name, nextVal)
-                    },
-                    onEdit = { editingProp = prop }
+                    onDirectValueChange = { newVal -> applyOrWarn(prop.name, newVal) },
+                    onTapStringEdit = { editingProp = prop }
                 )
             }
         }
@@ -247,35 +244,38 @@ fun DolbyPropsSection(controller: DaxTuneController) {
     }
 }
 
+private fun parseIntRange(hint: String): IntRange? {
+    val m = Regex("(-?\\d+)\\s*[–\\-]\\s*(-?\\d+)").find(hint) ?: return null
+    val a = m.groupValues[1].toIntOrNull() ?: return null
+    val b = m.groupValues[2].toIntOrNull() ?: return null
+    return if (b > a) a..b else null
+}
+
 @Composable
 private fun DolbyPropCard(
     prop: DolbySystemProperty,
-    onToggleBool: (Boolean) -> Unit,
-    onEdit: () -> Unit
+    onDirectValueChange: (String) -> Unit,
+    onTapStringEdit: () -> Unit
 ) {
     val isInactive = prop.status == PropVerificationStatus.UNVERIFIED_PLACEBO
     val isBoolFlag = !isInactive && !prop.isReadOnly &&
         (prop.valueKind == PropValueKind.BOOL_ZERO_ONE || prop.valueKind == PropValueKind.BOOL_TRUE_FALSE)
+    val intRange = if (!isInactive && prop.valueKind == PropValueKind.INT_RANGE) parseIntRange(prop.rangeHint) else null
+    val isStringEditable = !isInactive && !isBoolFlag && intRange == null
 
     val boolChecked = when (prop.currentValue.lowercase()) {
         "1", "true" -> true
-        else -> false // unset or 0/false defaults cleanly to OFF
+        else -> false
     }
 
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isInactive) MaterialTheme.colorScheme.surfaceContainerLowest
-            else MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(
-            1.dp,
-            if (isInactive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-        )
-    ) {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    val currentInt = (prop.currentValue.toIntOrNull()
+        ?: prop.persistedValue.toIntOrNull()
+        ?: prop.defaultValue.toIntOrNull()
+        ?: intRange?.first ?: 0)
+    var sliderInt by remember(prop.name, currentInt) { mutableIntStateOf(currentInt) }
+
+    val cardContent: @Composable () -> Unit = {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -288,19 +288,74 @@ private fun DolbyPropCard(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f)
                 )
-                if (isBoolFlag) {
-                    Switch(
-                        checked = boolChecked,
-                        onCheckedChange = onToggleBool
-                    )
-                } else if (!isInactive) {
-                    TextButton(onClick = onEdit) {
-                        Text(stringResource(R.string.action_edit))
+                when {
+                    isBoolFlag -> {
+                        Switch(
+                            checked = boolChecked,
+                            onCheckedChange = { enabled ->
+                                val nextVal = if (prop.valueKind == PropValueKind.BOOL_TRUE_FALSE) {
+                                    if (enabled) "true" else "false"
+                                } else {
+                                    if (enabled) "1" else "0"
+                                }
+                                onDirectValueChange(nextVal)
+                            }
+                        )
+                    }
+                    intRange != null -> {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = sliderInt.toString(),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    isStringEditable -> {
+                        val badgeVal = prop.currentValue.ifBlank {
+                            prop.defaultValue.ifBlank { stringResource(R.string.props_unset) }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = badgeVal,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                            )
+                        }
                     }
                 }
             }
 
-            // Simple, clean metadata chips (no ELF/ADRP jargon)
+            // Inline Material 3 Expressive stepped slider directly on card for numeric ranges (no Edit button needed!)
+            if (intRange != null) {
+                val steps = (intRange.last - intRange.first - 1).coerceAtLeast(0)
+                ExpressiveSlider(
+                    value = sliderInt.coerceIn(intRange.first, intRange.last).toFloat(),
+                    onValueChange = { f ->
+                        val snapped = f.roundToInt().coerceIn(intRange.first, intRange.last)
+                        if (snapped != sliderInt) {
+                            sliderInt = snapped
+                            onDirectValueChange(snapped.toString())
+                        }
+                    },
+                    valueRange = intRange.first.toFloat()..intRange.last.toFloat(),
+                    steps = steps
+                )
+            }
+
+            // Clean metadata chips
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -361,24 +416,17 @@ private fun DolbyPropCard(
                 }
             }
 
-            // Show value line for non-switch properties (or persisted indicator if saved to system.prop)
-            if (!isBoolFlag) {
-                val valText = when {
-                    prop.currentValue.isNotBlank() -> prop.currentValue
-                    prop.defaultValue.isNotBlank() -> "${prop.defaultValue} (${stringResource(R.string.props_default_suffix)})"
-                    else -> stringResource(R.string.props_unset)
-                }
-                val persistedPart = if (prop.persistedValue.isNotBlank()) "  •  system.prop=${prop.persistedValue}" else ""
+            if (isInactive) {
+                val valText = prop.currentValue.ifBlank { stringResource(R.string.props_unset) }
                 Text(
-                    text = "= $valText$persistedPart",
+                    text = "= $valText",
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
-                    color = if (prop.currentValue.isBlank()) MaterialTheme.colorScheme.onSurfaceVariant
-                    else MaterialTheme.colorScheme.primary
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else if (prop.persistedValue.isNotBlank()) {
                 Text(
-                    text = "system.prop=${prop.persistedValue}",
+                    text = "system.prop = ${prop.persistedValue}",
                     style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
                     color = MaterialTheme.colorScheme.primary
@@ -393,6 +441,34 @@ private fun DolbyPropCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+        }
+    }
+
+    if (isStringEditable) {
+        Card(
+            onClick = onTapStringEdit,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
+        ) {
+            cardContent()
+        }
+    } else {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(
+                containerColor = if (isInactive) MaterialTheme.colorScheme.surfaceContainerLowest
+                else MaterialTheme.colorScheme.surfaceContainerLow
+            ),
+            border = BorderStroke(
+                1.dp,
+                if (isInactive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+            )
+        ) {
+            cardContent()
         }
     }
 }
@@ -435,14 +511,6 @@ private fun EditDolbyPropDialog(
                     style = MaterialTheme.typography.labelLarge,
                     fontFamily = FontFamily.Monospace
                 )
-                if (prop.rangeHint.isNotBlank()) {
-                    Text(
-                        text = stringResource(R.string.props_range_label, prop.rangeHint),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
                 val localizedNote = resolveLocalizedPropNote(prop.note)
                 if (localizedNote.isNotBlank()) {
                     Text(
@@ -451,6 +519,7 @@ private fun EditDolbyPropDialog(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                @Suppress("DEPRECATION")
                 OutlinedTextField(
                     value = valueText,
                     onValueChange = { valueText = it },
