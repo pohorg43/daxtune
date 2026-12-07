@@ -79,6 +79,8 @@ class DaxRootService : RootService() {
                     putString(KEY_LAST_COMMIT_SHA, env.externalMod.lastCommittedSha256)
                     putBoolean(KEY_GOLDEN_EXISTS, env.goldenBackupExists)
                     putBoolean(KEY_MODULE_INSTALLED, env.daxTuneModuleInstalled)
+                    putStringArrayList(KEY_TUNING_PORTS, ArrayList(env.activeTuningsByPort.keys))
+                    putStringArrayList(KEY_TUNING_NAMES, ArrayList(env.activeTuningsByPort.values))
                 }
             }
 
@@ -117,10 +119,32 @@ class DaxRootService : RootService() {
             MSG_SET_SYSTEM_PROFILE -> {
                 val profileId = req.getInt(KEY_PROFILE_ID, -1)
                 val profileName = req.getString(KEY_PROFILE_NAME, "")
-                val (ok, msg) = SystemDolbyProfileBridge.setSystemProfileRootFallback(profileId, profileName)
+                val oplusDone = req.getBoolean(KEY_OPLUS_ALREADY_CALLED, false)
+                val dapRes = if (profileId >= 0) effectTransport.setDapProfile(profileId) else null
+                val fallback = if (!oplusDone) {
+                    SystemDolbyProfileBridge.setSystemProfileRootFallback(profileId, profileName)
+                } else {
+                    (dapRes?.success == true) to (dapRes?.message ?: "OK")
+                }
+                val ok = (dapRes?.success == true) || fallback.first
+                val msg = listOfNotNull(
+                    dapRes?.message?.takeIf { it.isNotBlank() },
+                    fallback.second.takeIf { it.isNotBlank() && it != dapRes?.message }
+                ).joinToString("; ")
                 Bundle().apply {
                     putBoolean(KEY_OK, ok)
                     putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_READ_LIVE_SQLITE -> {
+                val state = DolbyRootOperations.readLiveSqliteState()
+                Bundle().apply {
+                    putBoolean(KEY_OK, true)
+                    putInt(KEY_ACTIVE_PROFILE, state.profileId)
+                    putBoolean(KEY_DAP_ENABLED, state.dapEnabled)
+                    putStringArrayList(KEY_TUNING_PORTS, ArrayList(state.activeTuningsByPort.keys))
+                    putStringArrayList(KEY_TUNING_NAMES, ArrayList(state.activeTuningsByPort.values))
                 }
             }
 
@@ -222,6 +246,11 @@ class DaxRootService : RootService() {
         const val MSG_SET_DOLBY_PROP = 9
         const val MSG_SET_BYPASS = 10
         const val MSG_SET_SYSTEM_PROFILE = 11
+        const val MSG_READ_LIVE_SQLITE = 12
+
+        const val KEY_OPLUS_ALREADY_CALLED = "oplus_already_called"
+        const val KEY_TUNING_PORTS = "tuning_ports"
+        const val KEY_TUNING_NAMES = "tuning_names"
 
         const val KEY_OK = "ok"
         const val KEY_MESSAGE = "message"

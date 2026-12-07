@@ -142,7 +142,8 @@ class DaxRootClient(private val context: Context) {
                     xmlFormatVersion = b.getString(DaxRootService.KEY_XML_FORMAT_VERSION, ""),
                     xmlToolVersion = b.getString(DaxRootService.KEY_XML_TOOL_VERSION, ""),
                     oemPropVersion = b.getString(DaxRootService.KEY_OEM_PROP_VERSION, ""),
-                    customBinaryModId = b.getString(DaxRootService.KEY_CUSTOM_BIN_MOD, "")
+                    customBinaryModId = b.getString(DaxRootService.KEY_CUSTOM_BIN_MOD, ""),
+                    activeTuningsByPort = parseTuningPortMap(b)
                 )
             })
         }
@@ -197,24 +198,54 @@ class DaxRootClient(private val context: Context) {
     fun setSystemProfile(profileId: Int, profileName: String, onResult: (Result<String>) -> Unit) {
         binderExecutor.execute {
             val direct = SystemDolbyProfileBridge.tryOplusBinderSwitch(context, profileId, profileName)
-            if (direct != null && direct.first) {
-                mainHandler.post { onResult(Result.success(direct.second)) }
-                return@execute
+            val oplusOk = direct != null && direct.first
+            if (oplusOk) {
+                // Allow OplusDolbyService's 20ms EffectOperationHandler to settle before enforcing
+                // the exact DAP profile via libswdap_sp.so -> IDms::setDapParam.
+                runCatching { Thread.sleep(45L) }
             }
             mainHandler.post {
                 val req = Bundle().apply {
                     putInt(DaxRootService.KEY_PROFILE_ID, profileId)
                     putString(DaxRootService.KEY_PROFILE_NAME, profileName)
+                    putBoolean(DaxRootService.KEY_OPLUS_ALREADY_CALLED, oplusOk)
                 }
                 sendRequest(DaxRootService.MSG_SET_SYSTEM_PROFILE, req) { res ->
                     onResult(res.mapCatching { b ->
-                        val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
-                        if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)
-                        msg
+                        val rootMsg = b.getString(DaxRootService.KEY_MESSAGE, "")
+                        val rootOk = b.getBoolean(DaxRootService.KEY_OK, false)
+                        if (!oplusOk && !rootOk) error(rootMsg.ifBlank { direct?.second ?: "Profile switch failed" })
+                        listOfNotNull(direct?.second?.takeIf { oplusOk }, rootMsg.takeIf { it.isNotBlank() })
+                            .joinToString(" · ")
                     })
                 }
             }
         }
+    }
+
+    fun readLiveDolbyState(onResult: (Result<DolbyRootOperations.LiveSqliteState>) -> Unit) {
+        sendRequest(DaxRootService.MSG_READ_LIVE_SQLITE, Bundle()) { res ->
+            onResult(res.mapCatching { b ->
+                if (!b.getBoolean(DaxRootService.KEY_OK, false)) {
+                    error(b.getString(DaxRootService.KEY_MESSAGE, "SQLite read failed"))
+                }
+                DolbyRootOperations.LiveSqliteState(
+                    profileId = b.getInt(DaxRootService.KEY_ACTIVE_PROFILE, -1),
+                    dapEnabled = b.getBoolean(DaxRootService.KEY_DAP_ENABLED, true),
+                    activeTuningsByPort = parseTuningPortMap(b)
+                )
+            })
+        }
+    }
+
+    private fun parseTuningPortMap(b: Bundle): Map<String, String> {
+        val ports = b.getStringArrayList(DaxRootService.KEY_TUNING_PORTS).orEmpty()
+        val names = b.getStringArrayList(DaxRootService.KEY_TUNING_NAMES).orEmpty()
+        val out = linkedMapOf<String, String>()
+        for (i in 0 until minOf(ports.size, names.size)) {
+            out[ports[i]] = names[i]
+        }
+        return out
     }
 
     fun commitSystemless(targetXmlPath: String, patchedXml: String, onResult: (Result<String>) -> Unit) {

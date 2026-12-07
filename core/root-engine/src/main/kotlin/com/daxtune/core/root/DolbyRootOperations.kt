@@ -97,7 +97,8 @@ object DolbyRootOperations {
             xmlFormatVersion = xmlFormatVersion,
             xmlToolVersion = xmlToolVersion,
             oemPropVersion = oemPropVersion,
-            customBinaryModId = customBinaryModId
+            customBinaryModId = customBinaryModId,
+            activeTuningsByPort = dbMeta.activeTuningsByPort
         )
     }
 
@@ -593,11 +594,27 @@ object DolbyRootOperations {
         return null
     }
 
+    data class LiveSqliteState(
+        val profileId: Int,
+        val dapEnabled: Boolean,
+        val activeTuningsByPort: Map<String, String>
+    )
+
+    fun readLiveSqliteState(): LiveSqliteState {
+        val meta = readSqliteMetadata(File(SQLITE_DB_PATH))
+        return LiveSqliteState(
+            profileId = meta.profileId,
+            dapEnabled = meta.dapEnabled,
+            activeTuningsByPort = meta.activeTuningsByPort
+        )
+    }
+
     private data class SqliteMeta(
         val signatureMd5: String,
         val profileId: Int,
         val dapEnabled: Boolean,
-        val xmlVersion: String = ""
+        val xmlVersion: String = "",
+        val activeTuningsByPort: Map<String, String> = emptyMap()
     )
 
     private fun readSqliteMetadata(dbFile: File): SqliteMeta {
@@ -611,11 +628,33 @@ object DolbyRootOperations {
                         map[c.getString(0)] = c.getString(1) ?: ""
                     }
                 }
+                val deviceToTuning = mutableMapOf<Pair<String, String>, String>()
+                runCatching {
+                    it.rawQuery("SELECT port, device, tuning FROM device_tunings", null).use { c ->
+                        while (c.moveToNext()) {
+                            val port = c.getString(0) ?: continue
+                            val device = c.getString(1) ?: continue
+                            val tuning = c.getString(2) ?: continue
+                            deviceToTuning[port.lowercase() to device.lowercase()] = tuning
+                        }
+                    }
+                }
+                val activeByPort = linkedMapOf<String, String>()
+                val knownPorts = listOf("internal_speaker", "headphone", "bluetooth", "usb", "hdmi", "miracast")
+                for (port in knownPorts) {
+                    val activeDevId = map[port]?.trim().orEmpty()
+                    if (activeDevId.isEmpty()) continue
+                    val resolved = deviceToTuning[port to activeDevId.lowercase()]
+                        ?: deviceToTuning.entries.firstOrNull { (k, _) -> k.second == activeDevId.lowercase() }?.value
+                        ?: activeDevId
+                    activeByPort[port] = resolved
+                }
                 SqliteMeta(
                     signatureMd5 = map["signature"].orEmpty(),
                     profileId = map["Profile"]?.toIntOrNull() ?: -1,
                     dapEnabled = map["State"].equals("true", ignoreCase = true) || map["State"] == "1",
-                    xmlVersion = map["version"].orEmpty()
+                    xmlVersion = map["version"].orEmpty(),
+                    activeTuningsByPort = activeByPort
                 )
             }
         }.getOrDefault(SqliteMeta("", -1, false))

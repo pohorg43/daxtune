@@ -91,6 +91,66 @@ class DapAudioEffectTransport {
         }
     }
 
+    /**
+     * Switches the active Dolby profile directly in `libswdap_sp.so` -> `IDms::setDapParam`
+     * using the exact wire format verified in `DolbyAudioEffect.setProfile`:
+     *   paramKey = EFFECT_PARAM_SET_DAP_PARAM (0x05)
+     *   value    = [0x0A000000 (LE), 1 (LE), profileId (LE)]
+     */
+    @Synchronized
+    fun setDapProfile(profileId: Int): LiveApplyResult {
+        var fx: AudioEffect? = null
+        return try {
+            fx = ctor.newInstance(
+                EFFECT_TYPE_DAP,
+                EFFECT_UUID_DAP,
+                CONTROL_PRIORITY,
+                GLOBAL_SESSION_ID
+            )
+            val key = DapEffectPacketEncoder.int32ToLeBytes(EFFECT_PARAM_SET_DAP_PARAM)
+            val payload = ByteArray(12)
+            DapEffectPacketEncoder.int32ToLeBytes(DAP_OPCODE_SET_PROFILE).copyInto(payload, 0)
+            DapEffectPacketEncoder.int32ToLeBytes(1).copyInto(payload, 4)
+            DapEffectPacketEncoder.int32ToLeBytes(profileId).copyInto(payload, 8)
+            val status = (setParamMethod.invoke(fx, key, payload) as? Int) ?: -1
+            LiveApplyResult(status == AudioEffect.SUCCESS, status, "setDapProfile($profileId) status=$status")
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            LiveApplyResult(false, -1, "${cause.javaClass.simpleName}: ${cause.message}")
+        } finally {
+            runCatching { fx?.release() }
+        }
+    }
+
+    /**
+     * Sets the active tuning device ID for a port via `EFFECT_PARAM_SET_SELECTED_TUNING` (0x04),
+     * matching `DolbyAudioEffect.setSelectedTuningDevice(port, deviceId)`.
+     */
+    @Synchronized
+    fun setSelectedTuningDevice(portId: Int, deviceId: String): LiveApplyResult {
+        var fx: AudioEffect? = null
+        return try {
+            fx = ctor.newInstance(
+                EFFECT_TYPE_DAP,
+                EFFECT_UUID_DAP,
+                CONTROL_PRIORITY,
+                GLOBAL_SESSION_ID
+            )
+            val key = DapEffectPacketEncoder.int32ToLeBytes(EFFECT_PARAM_SET_SELECTED_TUNING)
+            val devBytes = deviceId.toByteArray(Charsets.UTF_8)
+            val payload = ByteArray(4 + devBytes.size)
+            DapEffectPacketEncoder.int32ToLeBytes(portId).copyInto(payload, 0)
+            devBytes.copyInto(payload, 4)
+            val status = (setParamMethod.invoke(fx, key, payload) as? Int) ?: -1
+            LiveApplyResult(status == AudioEffect.SUCCESS, status, "setSelectedTuningDevice($portId,$deviceId) status=$status")
+        } catch (t: Throwable) {
+            val cause = t.cause ?: t
+            LiveApplyResult(false, -1, "${cause.javaClass.simpleName}: ${cause.message}")
+        } finally {
+            runCatching { fx?.release() }
+        }
+    }
+
     @Synchronized
     fun queryDapCoreVersion(): String {
         var fx: AudioEffect? = null
@@ -137,5 +197,7 @@ class DapAudioEffectTransport {
         const val EFFECT_PARAM_SET_SELECTED_TUNING: Int = 0x04
         const val EFFECT_PARAM_SET_DAP_PARAM: Int = 0x05
         const val EFFECT_PARAM_SET_BYPASS: Int = 0x12
+
+        const val DAP_OPCODE_SET_PROFILE: Int = 0x0A000000
     }
 }

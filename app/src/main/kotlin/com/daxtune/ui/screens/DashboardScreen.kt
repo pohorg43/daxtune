@@ -29,9 +29,13 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,6 +55,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +76,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.root.ConfigSourceType
@@ -297,10 +303,11 @@ fun DashboardScreen(
                 },
                 shape = RoundedCornerShape(50),
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                modifier = Modifier.height(34.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 15.dp, vertical = 8.dp),
+                    modifier = Modifier.padding(horizontal = 15.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
@@ -313,7 +320,9 @@ fun DashboardScreen(
                     Text(
                         text = if (diffCount > 0) "$statusText · $diffCount" else statusText,
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
@@ -368,16 +377,13 @@ fun DashboardScreen(
                 controller = controller,
                 env = env,
                 routeDisplay = routeDisplay,
-                diffCount = diffCount,
-                onOpenSettings = {
-                    showDiagnosticsSheet = false
-                    onOpenSettings()
-                }
+                diffCount = diffCount
             )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun QuickTogglesEditorSheetContent(
     activeIds: List<QuickToggleId>,
@@ -389,17 +395,15 @@ private fun QuickTogglesEditorSheetContent(
     val availableIds = remember(activeIds) {
         QuickToggleId.entries.filterNot { it in activeIds }
     }
+    val placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp)
-            .padding(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
+    Column(modifier = Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 8.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -413,20 +417,58 @@ private fun QuickTogglesEditorSheetContent(
             }
         }
 
-        if (activeIds.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.ov_quick_active_section),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                activeIds.forEachIndexed { idx, id ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 560.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (activeIds.isNotEmpty()) {
+                item(key = "header_active") {
+                    Text(
+                        text = stringResource(R.string.ov_quick_active_section),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(bottom = 2.dp)
+                            .animateItem(
+                                fadeInSpec = fadeSpec,
+                                placementSpec = placementSpec,
+                                fadeOutSpec = fadeSpec
+                            )
+                    )
+                }
+                itemsIndexed(
+                    items = activeIds,
+                    key = { _, id -> "active_${id.name}" }
+                ) { idx, id ->
+                    val canMoveUp = idx > 0
+                    val canMoveDown = idx < activeIds.lastIndex
+                    val upColor by animateColorAsState(
+                        targetValue = if (canMoveUp) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "moveUpColor"
+                    )
+                    val downColor by animateColorAsState(
+                        targetValue = if (canMoveDown) MaterialTheme.colorScheme.onSurface
+                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+                        label = "moveDownColor"
+                    )
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLow,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = fadeSpec,
+                                placementSpec = placementSpec,
+                                fadeOutSpec = fadeSpec
+                            )
                     ) {
                         Row(
                             modifier = Modifier
@@ -449,26 +491,24 @@ private fun QuickTogglesEditorSheetContent(
                                 modifier = Modifier.weight(1f)
                             )
                             SheetIconActionButton(
-                                enabled = idx > 0,
+                                enabled = canMoveUp,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onMove(id, -1) }
                             ) {
                                 ChevronVerticalGlyph(
                                     up = true,
-                                    color = if (idx > 0) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    color = upColor,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
                             SheetIconActionButton(
-                                enabled = idx < activeIds.lastIndex,
+                                enabled = canMoveDown,
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onMove(id, +1) }
                             ) {
                                 ChevronVerticalGlyph(
                                     up = false,
-                                    color = if (idx < activeIds.lastIndex) MaterialTheme.colorScheme.onSurface
-                                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f),
+                                    color = downColor,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -487,24 +527,39 @@ private fun QuickTogglesEditorSheetContent(
                     }
                 }
             }
-        }
 
-        if (availableIds.isNotEmpty()) {
-            Text(
-                text = stringResource(R.string.ov_quick_available_section),
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(top = 4.dp)
-            )
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                availableIds.forEach { id ->
+            if (availableIds.isNotEmpty()) {
+                item(key = "header_available") {
+                    Text(
+                        text = stringResource(R.string.ov_quick_available_section),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .padding(top = 8.dp, bottom = 2.dp)
+                            .animateItem(
+                                fadeInSpec = fadeSpec,
+                                placementSpec = placementSpec,
+                                fadeOutSpec = fadeSpec
+                            )
+                    )
+                }
+                items(
+                    items = availableIds,
+                    key = { id -> "avail_${id.name}" }
+                ) { id ->
                     Surface(
                         onClick = { onAdd(id) },
                         shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerLowest,
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .animateItem(
+                                fadeInSpec = fadeSpec,
+                                placementSpec = placementSpec,
+                                fadeOutSpec = fadeSpec
+                            )
                     ) {
                         Row(
                             modifier = Modifier
@@ -567,15 +622,17 @@ private fun SheetIconActionButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DiagnosticsSheetContent(
     controller: DaxTuneController,
     env: DolbyDeviceEnvironment,
     routeDisplay: String,
-    diffCount: Int,
-    onOpenSettings: () -> Unit
+    diffCount: Int
 ) {
+    LaunchedEffect(Unit) {
+        controller.refreshLiveDolbyState(syncSelectedTuning = false)
+    }
+
     val mod = env.externalMod
     val sourceLabel = when (mod.sourceType) {
         ConfigSourceType.OEM_STOCK -> stringResource(R.string.base_oem_stock)
@@ -584,8 +641,9 @@ private fun DiagnosticsSheetContent(
         ConfigSourceType.OVERLAYFS -> "${mod.moduleId} · OverlayFS"
         ConfigSourceType.NOMOUNT_OR_HIDDEN -> "${mod.moduleId} · NoMount / VFS"
     }
-    val activeTuningDisplay = remember(controller.selectedTuningName) {
-        controller.selectedTuningName
+    val realTuningName = controller.realActiveTuningName
+    val activeTuningDisplay = remember(realTuningName) {
+        realTuningName
             .replace("_", " ")
             .split(" ")
             .filter { it.isNotBlank() }
@@ -700,7 +758,8 @@ private fun DiagnosticsSheetContent(
 
         // Expert Mode Raw Tuning Inspector
         if (controller.expertModeUnlocked && workDoc != null) {
-            val tuning = workDoc.tunings.firstOrNull { it.name == controller.selectedTuningName }
+            val tuning = workDoc.tunings.firstOrNull { it.name == realTuningName }
+                ?: workDoc.tunings.firstOrNull { it.name == controller.selectedTuningName }
             if (tuning != null) {
                 Surface(
                     shape = RoundedCornerShape(22.dp),
@@ -739,16 +798,6 @@ private fun DiagnosticsSheetContent(
                     }
                 }
             }
-        }
-
-        FilledTonalButton(
-            onClick = onOpenSettings,
-            shapes = ButtonDefaults.shapes(),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(44.dp)
-        ) {
-            Text(stringResource(R.string.nav_settings))
         }
     }
 }
@@ -951,9 +1000,16 @@ private fun AtmosRemoteHeroCard(
                     .padding(horizontal = 18.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
-                // Top Row: Live Audio Route pill + conditional Saving / Reset pill
+                // Top Row: Fixed-height Live Audio Route pill + non-jumping Saving / Reset pill
+                val topActionState = when {
+                    isAutoSaving -> 1
+                    diffCount > 0 -> 2
+                    else -> 0
+                }
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(32.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -963,10 +1019,13 @@ private fun AtmosRemoteHeroCard(
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
+                        },
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .height(30.dp)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
@@ -981,53 +1040,80 @@ private fun AtmosRemoteHeroCard(
                                 fontWeight = FontWeight.SemiBold,
                                 color = contentColor,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    AnimatedVisibility(
-                        visible = isAutoSaving || diffCount > 0,
-                        enter = fadeIn(MaterialTheme.motionScheme.fastEffectsSpec()),
-                        exit = fadeOut(MaterialTheme.motionScheme.fastEffectsSpec())
+                    val pillFadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+                    Box(
+                        modifier = Modifier
+                            .padding(start = 8.dp)
+                            .height(30.dp),
+                        contentAlignment = Alignment.CenterEnd
                     ) {
-                        if (isAutoSaving) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.ov_saving),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = contentColor,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                )
-                            }
-                        } else {
-                            Surface(
-                                onClick = onReset,
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                )
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    ResetArrowGlyph(
-                                        color = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(13.dp)
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.action_panic_restore),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.error
-                                    )
+                        AnimatedContent(
+                            targetState = topActionState,
+                            transitionSpec = {
+                                fadeIn(pillFadeSpec) togetherWith fadeOut(pillFadeSpec)
+                            },
+                            label = "heroTopActionPill"
+                        ) { state ->
+                            when (state) {
+                                1 -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier.padding(horizontal = 11.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = stringResource(R.string.ov_saving),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = contentColor,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                2 -> {
+                                    Surface(
+                                        onClick = onReset,
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                                        border = BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                        ),
+                                        modifier = Modifier.height(30.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 11.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        ) {
+                                            ResetArrowGlyph(
+                                                color = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                            Text(
+                                                text = stringResource(R.string.ov_reset_short),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.error,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                                else -> {
+                                    Spacer(modifier = Modifier.size(1.dp))
                                 }
                             }
                         }

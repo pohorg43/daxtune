@@ -102,6 +102,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        val ctrl = activeController ?: return
+        if (ctrl.env != null) {
+            ctrl.detectActiveAudioRoute(autoSelect = ctrl.autoFollowRoute)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
         activeController?.flushPendingAutoPersist()

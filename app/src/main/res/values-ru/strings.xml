@@ -208,13 +208,14 @@
     <string name="ov_status_bypass">Обход</string>
     <string name="ov_saving">Сохранение…</string>
     <string name="ov_section_profile">Профиль звука</string>
-    <string name="ov_section_quick_sound">Быстрый звук</string>
+    <string name="ov_section_quick_sound">Быстрый доступ</string>
     <string name="ov_quick_edit">Изменить</string>
-    <string name="ov_quick_sheet_title">Быстрые тумблеры</string>
+    <string name="ov_quick_sheet_title">Быстрый доступ</string>
     <string name="ov_quick_active_section">Активные</string>
     <string name="ov_quick_available_section">Доступные</string>
     <string name="ov_quick_empty">Нажмите «Изменить», чтобы добавить тумблеры</string>
     <string name="ov_quick_reset">По умолчанию</string>
+    <string name="ov_reset_short">Сброс</string>
 
     <string name="ov_toggle_bass">Бас</string>
     <string name="ov_toggle_surround">Объём</string>

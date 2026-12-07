@@ -64,6 +64,7 @@ class DaxTuneController(context: Context) {
     private val peqStoreFile = File(appContext.filesDir, "peq_profiles.dat")
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoPersistRunnable: Runnable? = null
+    private var profileLiveSyncRunnable: Runnable? = null
     private var autoPersistInFlight = false
     private var autoPersistDirtyWhileInFlight = false
     private var autoApplyDeclinedForSession = false
@@ -128,8 +129,24 @@ class DaxTuneController(context: Context) {
     var selectedTuningName by mutableStateOf("")
     var detectedRouteLabel by mutableStateOf("Speaker")
         private set
+    var detectedAudioPort by mutableStateOf("internal_speaker")
+        private set
     var detectedAudioDeviceMask by mutableStateOf(DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER)
         private set
+    var realActiveTuningsByPort by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
+    val realActiveTuningName: String
+        get() {
+            val fromDb = realActiveTuningsByPort[detectedAudioPort]
+            if (!fromDb.isNullOrBlank()) return fromDb
+            val doc = workingDocument
+            if (doc != null) {
+                val resolved = resolveTuningForPortAndProfile(doc, detectedAudioPort, selectedProfileId)
+                if (resolved != null) return resolved
+            }
+            return selectedTuningName
+        }
 
     var livePreviewEnabled by mutableStateOf(prefs.getBoolean("live_preview_default", true))
     var dolbyProcessingEnabled by mutableStateOf(true)
@@ -353,19 +370,98 @@ class DaxTuneController(context: Context) {
         }
 
         detectedRouteLabel = routeLabel
+        detectedAudioPort = preferredPort
         detectedAudioDeviceMask = mask
         if (autoSelect) {
             selectedEndpoint = endpoint
             val doc = workingDocument
             if (doc != null) {
-                val match = doc.tunings.firstOrNull { t ->
-                    t.deviceRefs.any { it.endpointPort.equals(preferredPort, ignoreCase = true) }
-                } ?: doc.tunings.firstOrNull { it.endpointType == endpoint }
+                val match = resolveTuningForPortAndProfile(doc, preferredPort, selectedProfileId)
                 if (match != null) {
-                    selectedTuningName = match.name
+                    selectedTuningName = match
                 }
             }
         }
+        if (env != null) {
+            refreshLiveDolbyState(syncSelectedTuning = autoSelect)
+        }
+    }
+
+    fun refreshLiveDolbyState(syncSelectedTuning: Boolean = false) {
+        rootClient.readLiveDolbyState { res ->
+            res.onSuccess { live ->
+                if (live.activeTuningsByPort.isNotEmpty()) {
+                    realActiveTuningsByPort = live.activeTuningsByPort
+                }
+                if (syncSelectedTuning) {
+                    val doc = workingDocument
+                    if (doc != null) {
+                        val port = if (selectedEndpoint == "speaker") "internal_speaker" else {
+                            if (detectedAudioPort != "internal_speaker") detectedAudioPort else "headphone"
+                        }
+                        val resolved = resolveTuningForPortAndProfile(doc, port, selectedProfileId)
+                        if (resolved != null) {
+                            selectedTuningName = resolved
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun resolveTuningForPortAndProfile(
+        doc: DaxDocument,
+        port: String,
+        profileId: Int
+    ): String? {
+        // 1. Prefer real active tuning reported by dax_sqlite3.db for this port,
+        //    unless speaker profile explicitly selects Game1/Game2 which maps to game1/game2 device_ids.
+        val profile = doc.profiles.firstOrNull { it.id == profileId }
+        val profKey = profile?.name.orEmpty().lowercase()
+
+        if (port == "internal_speaker") {
+            val gameTag = when {
+                profKey.contains("game1") || profileId == 3 -> "game1"
+                profKey.contains("game2") || profileId == 4 -> "game2"
+                else -> null
+            }
+            if (gameTag != null) {
+                val gameMatch = doc.tunings.firstOrNull { t ->
+                    t.deviceRefs.any {
+                        it.endpointPort.equals("internal_speaker", ignoreCase = true) &&
+                            it.deviceId.lowercase().contains(gameTag)
+                    }
+                }
+                if (gameMatch != null) return gameMatch.name
+            }
+        }
+
+        val dbTuning = realActiveTuningsByPort[port]
+        if (!dbTuning.isNullOrBlank() && doc.tunings.any { it.name == dbTuning }) {
+            return dbTuning
+        }
+
+        // 2. Match canonical default_<port> device_id in XML (e.g. default_bluetooth -> headphone_default_bluetooth,
+        //    default_headphone -> headphone_OPLUS_MH138, default_speaker_portrait -> speaker_music).
+        val defaultDevId = when (port) {
+            "internal_speaker" -> "default_speaker_portrait"
+            "bluetooth" -> "default_bluetooth"
+            "usb" -> "default_usb"
+            else -> "default_headphone"
+        }
+        doc.tunings.firstOrNull { t ->
+            t.deviceRefs.any {
+                it.endpointPort.equals(port, ignoreCase = true) &&
+                    it.deviceId.equals(defaultDevId, ignoreCase = true)
+            }
+        }?.let { return it.name }
+
+        doc.tunings.firstOrNull { t ->
+            t.deviceRefs.any { it.endpointPort.equals(port, ignoreCase = true) }
+        }?.let { return it.name }
+
+        val epType = if (port == "internal_speaker") "speaker" else "headphone"
+        return doc.tunings.firstOrNull { it.endpointType == epType }?.name
     }
 
     fun refreshAll() {
@@ -377,6 +473,9 @@ class DaxTuneController(context: Context) {
                 errorMessage = t.message ?: t.javaClass.simpleName
             }.onSuccess { environment ->
                 env = environment
+                if (environment.activeTuningsByPort.isNotEmpty()) {
+                    realActiveTuningsByPort = environment.activeTuningsByPort
+                }
                 if (environment.activeXmlPath.isBlank()) {
                     isLoading = false
                     errorMessage = "Active Dolby DAX XML not found on device"
@@ -434,12 +533,15 @@ class DaxTuneController(context: Context) {
         userManuallySelectedRoute = true
         selectedEndpoint = endpoint
         val doc = workingDocument ?: return
-        val activeProfName = doc.profiles.firstOrNull { it.id == selectedProfileId }?.name.orEmpty().lowercase()
-        val matching = doc.tunings.filter { it.endpointType == endpoint }
-        val match = matching.firstOrNull { activeProfName.isNotBlank() && it.name.lowercase().contains(activeProfName) }
-            ?: matching.firstOrNull()
+        val port = if (endpoint == "speaker") {
+            "internal_speaker"
+        } else {
+            if (detectedAudioPort != "internal_speaker") detectedAudioPort else "headphone"
+        }
+        val match = resolveTuningForPortAndProfile(doc, port, selectedProfileId)
+            ?: doc.tunings.firstOrNull { it.endpointType == endpoint }?.name
         if (match != null) {
-            selectedTuningName = match.name
+            selectedTuningName = match
         }
     }
 
@@ -451,19 +553,39 @@ class DaxTuneController(context: Context) {
         selectedProfileId = profileId
         val doc = workingDocument
         if (doc != null) {
-            val key = profileName.lowercase()
-            val matching = doc.tunings.filter { it.endpointType == selectedEndpoint }
-            val matched = matching.firstOrNull { it.name.lowercase().contains(key) }
-                ?: if (key.contains("dynamic")) matching.firstOrNull { it.name.lowercase().contains("default") || it.name.lowercase().contains("smart") } else null
+            val port = if (selectedEndpoint == "speaker") {
+                "internal_speaker"
+            } else {
+                if (detectedAudioPort != "internal_speaker") detectedAudioPort else "headphone"
+            }
+            val matched = resolveTuningForPortAndProfile(doc, port, profileId)
             if (matched != null) {
-                selectedTuningName = matched.name
+                selectedTuningName = matched
             }
         }
         if (syncWithSystem) {
+            profileLiveSyncRunnable?.let { mainHandler.removeCallbacks(it) }
+            // 1. Immediately push the selected profile's full live DSP parameters from workingDocument
+            //    so audio responds instantaneously without waiting for any Quick Toggle interaction.
+            if (livePreviewEnabled && doc != null) {
+                pushFullDocumentLive(doc)
+            }
+            // 2. Switch system-wide Dolby profile via OplusDolbyService + IDms::setDapParam, then
+            //    re-assert workingDocument's live parameters so custom pre-reboot edits are preserved
+            //    and refresh the real active tuning from dax_sqlite3.db.
             rootClient.setSystemProfile(profileId, profileName) { res ->
                 res.onFailure { t ->
                     statusBanner = t.message ?: "System profile switch failed"
                 }
+                val settle = Runnable {
+                    val latest = workingDocument
+                    if (livePreviewEnabled && latest != null && selectedProfileId == profileId) {
+                        pushFullDocumentLive(latest)
+                    }
+                    refreshLiveDolbyState(syncSelectedTuning = false)
+                }
+                profileLiveSyncRunnable = settle
+                mainHandler.postDelayed(settle, 70L)
             }
         }
     }
