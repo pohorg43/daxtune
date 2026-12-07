@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -26,6 +27,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -73,13 +75,21 @@ private enum class MainTab(val labelRes: Int) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var activeController: DaxTuneController? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.enableEdgeToEdge(window)
         setContent {
             val context = LocalContext.current
             val controller = remember(context) { DaxTuneController(context) }
-            DisposableEffect(controller) { onDispose { controller.release() } }
+            activeController = controller
+            DisposableEffect(controller) {
+                onDispose {
+                    if (activeController === controller) activeController = null
+                    controller.release()
+                }
+            }
 
             DaxTuneTheme(
                 themeMode = controller.themeMode,
@@ -90,6 +100,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        activeController?.flushPendingAutoPersist()
     }
 }
 
@@ -122,6 +137,47 @@ private fun DaxTuneRoot(controller: DaxTuneController) {
         val msg = controller.statusBanner ?: return@LaunchedEffect
         snackbarHost.showSnackbar(msg)
         controller.clearBanner()
+    }
+
+    if (controller.showFirstAutoApplyDialog) {
+        val installedMsg = stringResource(R.string.auto_apply_installed_banner)
+        AlertDialog(
+            onDismissRequest = { controller.dismissFirstAutoApply() },
+            shape = RoundedCornerShape(28.dp),
+            title = {
+                Text(
+                    text = stringResource(R.string.commit_module_dialog_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.commit_module_dialog_body),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        haptics.click()
+                        controller.confirmFirstAutoApply(installedMsg)
+                    },
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(stringResource(R.string.commit_module_dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        haptics.click()
+                        controller.dismissFirstAutoApply()
+                    }
+                ) {
+                    Text(stringResource(R.string.commit_module_dialog_live_only))
+                }
+            }
+        )
     }
 
     Scaffold(

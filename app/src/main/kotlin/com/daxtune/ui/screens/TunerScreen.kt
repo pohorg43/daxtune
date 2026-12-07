@@ -137,7 +137,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 ExpressiveTunerCard {
                     if (ep != null) {
                         BoolParamRow(
-                            label = "Graphic Equalizer",
+                            label = "GEQ",
                             checked = ep.getBool("graphic-equalizer-enable"),
                             onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "graphic-equalizer-enable", it.toString()) }
                         )
@@ -180,7 +180,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 ExpressiveTunerCard {
                     if (ep != null) {
                         BoolParamRow(
-                            label = "Intelligent EQ (IEQ)",
+                            label = "IEQ",
                             checked = ep.getBool("ieq-enable"),
                             onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-enable", it.toString()) }
                         )

@@ -38,7 +38,17 @@ class DaxTuneController(context: Context) {
     private val xmlAdapter = LosslessDax3XmlAdapter()
     private val presetsDir = File(appContext.filesDir, "presets").apply { mkdirs() }
     private val peqStoreFile = File(appContext.filesDir, "peq_profiles.dat")
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var autoPersistRunnable: Runnable? = null
+    private var autoPersistInFlight = false
+    private var autoPersistDirtyWhileInFlight = false
+    private var autoApplyDeclinedForSession = false
     private var userManuallySelectedRoute = false
+
+    var showFirstAutoApplyDialog by mutableStateOf(false)
+        private set
+    var isAutoSaving by mutableStateOf(false)
+        private set
 
     var peqStates by mutableStateOf<Map<String, ComplexEqTuningState>>(loadPeqStore())
         private set
@@ -356,6 +366,7 @@ class DaxTuneController(context: Context) {
             )
         }
         workingDocument = doc.copy(geqPresets = updatedGeqs)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled) {
             val preset = updatedGeqs.firstOrNull { it.id == presetId } ?: return
@@ -391,6 +402,7 @@ class DaxTuneController(context: Context) {
             )
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -420,6 +432,7 @@ class DaxTuneController(context: Context) {
             )
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -447,6 +460,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val intVal = when {
@@ -539,6 +553,9 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        if (persistStore) {
+            scheduleAutoPersist()
+        }
 
         if (livePreviewEnabled && sendLiveNow) {
             sendComplexEqLiveFast(tuningName, compiled.leftRaw, compiled.rightRaw, forceEnable = autoEnable)
@@ -607,6 +624,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist(promptIfNotInstalled = false)
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -641,6 +659,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -676,6 +695,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -700,6 +720,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled) {
             val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
@@ -725,6 +746,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
@@ -751,6 +773,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
+        scheduleAutoPersist()
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val intVal = when {
@@ -778,6 +801,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
+        scheduleAutoPersist()
         if (livePreviewEnabled) {
             sendIeqFullSync(profileId, endpointId, explicitPresetId = ieqPresetId)
         }
@@ -793,6 +817,7 @@ class DaxTuneController(context: Context) {
             )
         }
         workingDocument = doc.copy(ieqPresets = updatedIeqs)
+        scheduleAutoPersist()
         if (livePreviewEnabled) {
             sendIeqFullSync(selectedProfileId, selectedEndpoint, explicitPresetId = presetId)
         }
@@ -804,6 +829,7 @@ class DaxTuneController(context: Context) {
         val basePreset = base.ieqPresets.firstOrNull { it.id == presetId } ?: return
         val updated = doc.ieqPresets.map { if (it.id == presetId) basePreset else it }
         workingDocument = doc.copy(ieqPresets = updated)
+        scheduleAutoPersist(promptIfNotInstalled = false)
         if (livePreviewEnabled) {
             sendIeqFullSync(selectedProfileId, selectedEndpoint, explicitPresetId = presetId)
         }
@@ -867,6 +893,7 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
+        scheduleAutoPersist()
 
         if (!livePreviewEnabled) return
 
@@ -939,6 +966,7 @@ class DaxTuneController(context: Context) {
         val basePreset = base.geqPresets.firstOrNull { it.id == presetId } ?: return
         val updated = doc.geqPresets.map { if (it.id == presetId) basePreset else it }
         workingDocument = doc.copy(geqPresets = updated)
+        scheduleAutoPersist(promptIfNotInstalled = false)
         if (livePreviewEnabled) {
             val cmds = DapEffectPacketEncoder.profileGlobalDevices().map { dev ->
                 DapEffectPacketEncoder.encodeGeqBands(dev, basePreset.bands)
@@ -955,6 +983,7 @@ class DaxTuneController(context: Context) {
             if (it.name == tuningName) it.copy(optimizerBands = baseTuning.optimizerBands) else it
         }
         workingDocument = doc.copy(tunings = updated)
+        scheduleAutoPersist(promptIfNotInstalled = false)
         if (livePreviewEnabled) {
             val devices = DapEffectPacketEncoder.endpointOnlyDevices(baseTuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, baseTuning.optimizerBands) }
@@ -971,6 +1000,7 @@ class DaxTuneController(context: Context) {
             if (it.name == tuningName) it.copy(regulatorBands = baseTuning.regulatorBands) else it
         }
         workingDocument = doc.copy(tunings = updated)
+        scheduleAutoPersist(promptIfNotInstalled = false)
         if (livePreviewEnabled) {
             val devices = DapEffectPacketEncoder.endpointOnlyDevices(baseTuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeRegulatorBands(dev, baseTuning.regulatorBands) }
@@ -1136,25 +1166,88 @@ class DaxTuneController(context: Context) {
         val base = baseDocument ?: return
         workingDocument = base
         pushFullDocumentLive(base)
+        scheduleAutoPersist(promptIfNotInstalled = false)
         statusBanner = "Restored working DSP parameters to base"
     }
 
-    fun commitSystemless() {
+    /**
+     * Seamless debounced background persistence:
+     * - If zz_daxtune_overlay is not yet installed, shows the one-time warning dialog on the first edit.
+     * - Once installed, batches rapid edits (650 ms debounce) and writes silently to the systemless overlay
+     *   without interrupting audio or resetting workingDocument.
+     */
+    private fun scheduleAutoPersist(promptIfNotInstalled: Boolean = true) {
+        val environment = env ?: return
+        if (!environment.daxTuneModuleInstalled) {
+            if (promptIfNotInstalled && !autoApplyDeclinedForSession && !showFirstAutoApplyDialog && currentDiff.entries.isNotEmpty()) {
+                showFirstAutoApplyDialog = true
+            }
+            return
+        }
+        autoPersistRunnable?.let { mainHandler.removeCallbacks(it) }
+        val task = Runnable {
+            autoPersistRunnable = null
+            runAutoPersistNow(firstInstallBanner = null)
+        }
+        autoPersistRunnable = task
+        mainHandler.postDelayed(task, 650L)
+    }
+
+    fun confirmFirstAutoApply(firstInstallBanner: String) {
+        showFirstAutoApplyDialog = false
+        autoApplyDeclinedForSession = false
+        runAutoPersistNow(firstInstallBanner = firstInstallBanner)
+    }
+
+    fun dismissFirstAutoApply() {
+        showFirstAutoApplyDialog = false
+        autoApplyDeclinedForSession = true
+    }
+
+    fun flushPendingAutoPersist() {
+        val pending = autoPersistRunnable ?: return
+        mainHandler.removeCallbacks(pending)
+        autoPersistRunnable = null
+        if (env?.daxTuneModuleInstalled == true) {
+            runAutoPersistNow(firstInstallBanner = null)
+        }
+    }
+
+    private fun runAutoPersistNow(firstInstallBanner: String?) {
         val environment = env ?: return
         val baseRaw = if (useOemStockAsBase && !oemStockXmlRaw.isNullOrBlank()) oemStockXmlRaw!! else activeXmlRaw ?: return
+        if (autoPersistInFlight) {
+            autoPersistDirtyWhileInFlight = true
+            return
+        }
         val patch = currentDiff
         val patchedXml = xmlAdapter.applyPatchLossless(baseRaw, patch)
+        autoPersistInFlight = true
+        isAutoSaving = true
         rootClient.commitSystemless(environment.activeXmlPath, patchedXml) { res ->
-            res.onSuccess { msg ->
-                statusBanner = msg
-                refreshAll()
+            autoPersistInFlight = false
+            isAutoSaving = false
+            res.onSuccess {
+                if (env?.daxTuneModuleInstalled != true) {
+                    env = env?.copy(daxTuneModuleInstalled = true)
+                }
+                if (firstInstallBanner != null) {
+                    statusBanner = firstInstallBanner
+                }
             }.onFailure { err ->
-                statusBanner = "Error: ${err.message}"
+                statusBanner = "Auto-save error: ${err.message}"
+            }
+            if (autoPersistDirtyWhileInFlight) {
+                autoPersistDirtyWhileInFlight = false
+                runAutoPersistNow(firstInstallBanner = null)
             }
         }
     }
 
     fun removeSystemlessOverlay() {
+        autoPersistRunnable?.let { mainHandler.removeCallbacks(it) }
+        autoPersistRunnable = null
+        autoApplyDeclinedForSession = false
         rootClient.removeSystemlessOverlay { res ->
             res.onSuccess { msg ->
                 statusBanner = msg
@@ -1213,6 +1306,7 @@ class DaxTuneController(context: Context) {
             return
         }
         workingDocument = parsed
+        scheduleAutoPersist()
         if (livePreviewEnabled) {
             pushFullDocumentLive(parsed)
         }
@@ -1275,6 +1369,7 @@ class DaxTuneController(context: Context) {
     }
 
     fun release() {
+        flushPendingAutoPersist()
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
         rootClient.release()
     }

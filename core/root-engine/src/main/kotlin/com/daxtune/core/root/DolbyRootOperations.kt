@@ -18,6 +18,7 @@ object DolbyRootOperations {
     const val MODULES_ROOT = "/data/adb/modules"
     const val SQLITE_DB_PATH = "/data/vendor/dolby/dax_sqlite3.db"
     const val LAST_COMMIT_SHA_FILE = "$MODULE_DIR/.last_commit_sha256"
+    const val LAST_COMMIT_BOOT_ID_FILE = "$MODULE_DIR/.last_commit_boot_id"
     const val SYSTEM_PROP_FILE = "$MODULE_DIR/system.prop"
 
     private val xmlSearchDirs = listOf(
@@ -114,7 +115,15 @@ object DolbyRootOperations {
         val activeOut = File(ipcDir, "active_dax.xml")
         val oemOut = File(ipcDir, "oem_stock_dax.xml")
 
-        val activeBytes = activeFile.readBytes()
+        val moduleInstalled = File("$MODULE_DIR/module.prop").exists() &&
+            !File("$MODULE_DIR/disable").exists() &&
+            !File("$MODULE_DIR/remove").exists()
+        val payloadFile = File(MODULE_DIR, "payload.xml")
+        val activeBytes = if (moduleInstalled && payloadFile.isFile && payloadFile.length() > 0L) {
+            payloadFile.readBytes()
+        } else {
+            activeFile.readBytes()
+        }
         activeOut.writeBytes(activeBytes)
         makeWorldReadableInAppDir(activeOut)
 
@@ -182,6 +191,10 @@ object DolbyRootOperations {
             // Opt-in handshake marker for friendly modules (e.g., future NLSound integration)
             File(modRoot, "takeover_dax_xml").writeText("active\n")
             File(LAST_COMMIT_SHA_FILE).writeText(commitSha)
+            val bootId = readBootId()
+            if (bootId.isNotEmpty()) {
+                File(LAST_COMMIT_BOOT_ID_FILE).writeText(bootId)
+            }
 
             // Standard module.prop
             File(modRoot, "module.prop").writeText(
@@ -421,8 +434,15 @@ object DolbyRootOperations {
         val oemBytes = readTrueOemStockBytes(activeXmlPath)
         val oemSha = oemBytes?.let { sha256(it) } ?: ""
         val lastCommittedSha = runCatching { File(LAST_COMMIT_SHA_FILE).readText().trim() }.getOrDefault("")
+        val lastCommitBootId = runCatching { File(LAST_COMMIT_BOOT_ID_FILE).readText().trim() }.getOrDefault("")
+        val currentBootId = readBootId()
+        val committedThisBoot = currentBootId.isNotEmpty() && lastCommitBootId == currentBootId
         val moduleInstalled = File("$MODULE_DIR/module.prop").exists() && !File("$MODULE_DIR/disable").exists()
-        val conflict = moduleInstalled && lastCommittedSha.isNotEmpty() && activeSha.isNotEmpty() && activeSha != lastCommittedSha
+        val conflict = moduleInstalled &&
+            !committedThisBoot &&
+            lastCommittedSha.isNotEmpty() &&
+            activeSha.isNotEmpty() &&
+            activeSha != lastCommittedSha
 
         // Signal 1: /proc/<dms_pid>/mountinfo (fallback /proc/1/mountinfo)
         val dmsPid = findDolbyDmsPid()
@@ -761,6 +781,9 @@ object DolbyRootOperations {
     private fun makeWorldReadableInAppDir(file: File) {
         runCatching { Os.chmod(file.absolutePath, 0b110_100_100) } // 0644
     }
+
+    private fun readBootId(): String =
+        runCatching { File("/proc/sys/kernel/random/boot_id").readText().trim() }.getOrDefault("")
 
     fun sha256(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)

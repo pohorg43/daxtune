@@ -7,6 +7,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,11 +63,13 @@ import com.daxtune.core.model.PeqFilter
 import com.daxtune.core.model.PeqFilterType
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.ComplexEqEditorCanvas
+import com.daxtune.ui.components.ExpressiveActionButtonGroup
+import com.daxtune.ui.components.ExpressiveActionItem
+import com.daxtune.ui.components.ExpressiveButtonStyle
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
 import java.util.Locale
-import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -169,7 +172,7 @@ fun ComplexEqSection(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = "Complex Equalizer",
+                text = "PEQ",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f)
@@ -340,10 +343,7 @@ fun ComplexEqSection(
                         onClick = {
                             haptics.click()
                             val nextId = (state.filters.maxOfOrNull { it.id } ?: 0L) + 1L
-                            val candidateFreqs = listOf(60f, 160f, 400f, 1000f, 2500f, 6000f, 12000f, 800f, 4000f, 8000f)
-                            val pickedFreq = candidateFreqs.firstOrNull { cand ->
-                                state.filters.none { abs(ln(it.freqHz) - ln(cand)) < 0.28f }
-                            } ?: 1000f
+                            val pickedFreq = pickNextFilterFreqHz(state.filters)
                             val added = PeqFilter(id = nextId, type = PeqFilterType.PEAK, freqHz = pickedFreq, gainDb = 0f, q = 1.41f)
                             selectedFilterId = nextId
                             pushState(state.copy(filters = state.filters + added))
@@ -504,36 +504,31 @@ fun ComplexEqSection(
                     }
                 }
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = {
-                        haptics.click()
-                        val smL = ComplexEqEngine.smoothDrawCurve(state.drawLeftDb)
-                        val smR = if (state.drawLinked) smL else ComplexEqEngine.smoothDrawCurve(state.drawRightDb)
-                        pushState(state.copy(drawLeftDb = smL, drawRightDb = smR))
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(stringResource(R.string.ceq_draw_smooth))
-                }
-                OutlinedButton(
-                    onClick = {
-                        haptics.click()
-                        val zero = List(ComplexEqEngine.BIN_COUNT) { 0f }
-                        val nextL = if (drawChannelMode == PeqChannel.RIGHT) state.drawLeftDb else zero
-                        val nextR = if (drawChannelMode == PeqChannel.LEFT) state.drawRightDb else zero
-                        pushState(state.copy(drawLeftDb = nextL, drawRightDb = nextR))
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(stringResource(R.string.ceq_draw_clear))
-                }
-            }
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.ceq_draw_smooth),
+                        style = ExpressiveButtonStyle.TONAL,
+                        onClick = {
+                            val smL = ComplexEqEngine.smoothDrawCurve(state.drawLeftDb)
+                            val smR = if (state.drawLinked) smL else ComplexEqEngine.smoothDrawCurve(state.drawRightDb)
+                            pushState(state.copy(drawLeftDb = smL, drawRightDb = smR))
+                        }
+                    ),
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.ceq_draw_clear),
+                        style = ExpressiveButtonStyle.OUTLINED,
+                        onClick = {
+                            val zero = List(ComplexEqEngine.BIN_COUNT) { 0f }
+                            val nextL = if (drawChannelMode == PeqChannel.RIGHT) state.drawLeftDb else zero
+                            val nextR = if (drawChannelMode == PeqChannel.LEFT) state.drawRightDb else zero
+                            pushState(state.copy(drawLeftDb = nextL, drawRightDb = nextR))
+                        }
+                    )
+                ),
+                height = 42.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            )
         }
     }
 
@@ -633,48 +628,46 @@ fun ComplexEqSection(
         HorizontalDivider()
 
         if (hasOemCurve) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                OutlinedButton(
-                    onClick = {
-                        haptics.reset()
-                        val cleared = state.copy(
-                            preampDb = 0f,
-                            delayRightMs = 0f,
-                            filters = ComplexEqTuningState.defaultFilters(),
-                            drawLeftDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
-                            drawRightDb = List(ComplexEqEngine.BIN_COUNT) { 0f }
-                        )
-                        pushState(cleared, persist = true, sendLive = true)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(stringResource(R.string.ceq_reset_filters))
-                }
-                FilledTonalButton(
-                    onClick = {
-                        haptics.reset()
-                        controller.resetComplexEqToOem(tuningName)
-                    },
-                    modifier = Modifier.weight(1f),
-                    shape = RoundedCornerShape(50)
-                ) {
-                    Text(stringResource(R.string.ceq_restore_stock))
-                }
-            }
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.ceq_reset_filters),
+                        style = ExpressiveButtonStyle.OUTLINED,
+                        isDestructive = true,
+                        onClick = {
+                            val cleared = state.copy(
+                                preampDb = 0f,
+                                delayRightMs = 0f,
+                                filters = ComplexEqTuningState.defaultFilters(),
+                                drawLeftDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
+                                drawRightDb = List(ComplexEqEngine.BIN_COUNT) { 0f }
+                            )
+                            pushState(cleared, persist = true, sendLive = true)
+                        }
+                    ),
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.ceq_restore_stock),
+                        style = ExpressiveButtonStyle.TONAL,
+                        isDestructive = true,
+                        onClick = {
+                            controller.resetComplexEqToOem(tuningName)
+                        }
+                    )
+                ),
+                height = 42.dp,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp)
+            )
         } else {
             OutlinedButton(
                 onClick = {
                     haptics.reset()
                     controller.resetComplexEqToFlat(tuningName)
                 },
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
                 shape = RoundedCornerShape(50)
             ) {
-                Text(stringResource(R.string.ceq_reset_all))
+                Text(stringResource(R.string.ceq_reset_all), maxLines = 1)
             }
         }
     }
@@ -696,6 +689,33 @@ fun ComplexEqSection(
             }
         )
     }
+}
+
+/**
+ * Picks the midpoint of the widest logarithmic frequency gap across [30 Hz .. 16 kHz]
+ * so adding up to 32 filters distributes nodes evenly without piling up.
+ */
+private fun pickNextFilterFreqHz(existing: List<PeqFilter>): Float {
+    if (existing.isEmpty()) return 1000f
+    val minLog = ln(30.0)
+    val maxLog = ln(16000.0)
+    val sortedLogs = buildList {
+        add(minLog)
+        existing.map { ln(it.freqHz.coerceIn(30f, 16000f).toDouble()) }.sorted().forEach { add(it) }
+        add(maxLog)
+    }
+    var bestGap = -1.0
+    var bestMid = ln(1000.0)
+    for (i in 0 until sortedLogs.lastIndex) {
+        val gap = sortedLogs[i + 1] - sortedLogs[i]
+        if (gap > bestGap) {
+            bestGap = gap
+            bestMid = (sortedLogs[i] + sortedLogs[i + 1]) * 0.5
+        }
+    }
+    val hz = exp(bestMid).toFloat()
+    return (if (hz < 200f) hz.roundToInt().toFloat() else (hz / 5f).roundToInt() * 5f)
+        .coerceIn(ComplexEqEngine.MIN_FREQ_HZ, ComplexEqEngine.MAX_FREQ_HZ)
 }
 
 @Composable

@@ -20,13 +20,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -46,9 +46,6 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.root.ConfigSourceType
 import com.daxtune.state.DaxTuneController
-import com.daxtune.ui.components.ExpressiveActionButtonGroup
-import com.daxtune.ui.components.ExpressiveActionItem
-import com.daxtune.ui.components.ExpressiveButtonStyle
 import com.daxtune.ui.components.rememberDaxHaptics
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -59,7 +56,6 @@ fun DashboardScreen(controller: DaxTuneController) {
     val workDoc = controller.workingDocument
     val diffCount = controller.currentDiff.entries.size
     var showDiagnostics by remember { mutableStateOf(false) }
-    var showFirstModuleWarning by remember { mutableStateOf(false) }
 
     val masterOn = controller.dolbyProcessingEnabled
     val heroContainer by animateColorAsState(
@@ -245,8 +241,10 @@ fun DashboardScreen(controller: DaxTuneController) {
                             overflow = TextOverflow.Ellipsis
                         )
                         val editSubtitle = when {
-                            diffCount > 0 -> stringResource(R.string.dashboard_pending_only, diffCount)
+                            controller.isAutoSaving -> stringResource(R.string.bento_auto_saving)
+                            env.daxTuneModuleInstalled && diffCount > 0 -> stringResource(R.string.bento_auto_saved, diffCount)
                             env.daxTuneModuleInstalled -> stringResource(R.string.bento_up_to_date)
+                            diffCount > 0 -> stringResource(R.string.bento_live_edits, diffCount)
                             else -> stringResource(R.string.bento_live_only)
                         }
                         Text(
@@ -263,70 +261,30 @@ fun DashboardScreen(controller: DaxTuneController) {
             }
         }
 
-        // 3. Primary Expressive ButtonGroup Actions (horizontal stretch & squeeze on press!)
+        // 3. Reset to Base Action (all edits auto-apply seamlessly in the background)
         AnimatedVisibility(
-            visible = diffCount > 0 || env?.daxTuneModuleInstalled == true,
+            visible = diffCount > 0,
             enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
             exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
         ) {
-            ExpressiveActionButtonGroup(
-                items = listOf(
-                    ExpressiveActionItem(
-                        label = stringResource(R.string.action_commit),
-                        style = ExpressiveButtonStyle.FILLED,
-                        onClick = {
-                            if (env?.daxTuneModuleInstalled == true) {
-                                controller.commitSystemless()
-                            } else {
-                                showFirstModuleWarning = true
-                            }
-                        }
-                    ),
-                    ExpressiveActionItem(
-                        label = stringResource(R.string.action_panic_restore),
-                        style = ExpressiveButtonStyle.OUTLINED_ERROR,
-                        isDestructive = true,
-                        onClick = { controller.panicRestoreLive() }
-                    )
+            OutlinedButton(
+                onClick = {
+                    haptics.reset()
+                    controller.panicRestoreLive()
+                },
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shapes = ButtonDefaults.shapes(),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colorScheme.error
                 ),
-                height = 48.dp
-            )
-        }
-
-        if (showFirstModuleWarning) {
-            AlertDialog(
-                onDismissRequest = { showFirstModuleWarning = false },
-                shape = RoundedCornerShape(28.dp),
-                title = {
-                    Text(
-                        text = stringResource(R.string.commit_module_dialog_title),
-                        fontWeight = FontWeight.Bold
-                    )
-                },
-                text = {
-                    Text(
-                        text = stringResource(R.string.commit_module_dialog_body),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                },
-                confirmButton = {
-                    Button(
-                        onClick = {
-                            haptics.click()
-                            showFirstModuleWarning = false
-                            controller.commitSystemless()
-                        },
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(stringResource(R.string.commit_module_dialog_confirm))
-                    }
-                },
-                dismissButton = {
-                    TextButton(onClick = { showFirstModuleWarning = false }) {
-                        Text(stringResource(R.string.action_cancel))
-                    }
-                }
-            )
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f))
+            ) {
+                Text(
+                    text = stringResource(R.string.action_panic_restore),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1
+                )
+            }
         }
 
         // 4. Conflict Alert if another module overrode DaxTune's commit
@@ -384,22 +342,14 @@ fun DashboardScreen(controller: DaxTuneController) {
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.weight(1f)
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            TextButton(onClick = {
-                                haptics.click()
-                                controller.refreshAll()
-                            }) {
-                                Text(stringResource(R.string.action_refresh))
-                            }
-                            TextButton(onClick = {
-                                haptics.click()
-                                showDiagnostics = !showDiagnostics
-                            }) {
-                                Text(
-                                    if (showDiagnostics) stringResource(R.string.action_collapse)
-                                    else stringResource(R.string.action_expand)
-                                )
-                            }
+                        TextButton(onClick = {
+                            haptics.click()
+                            showDiagnostics = !showDiagnostics
+                        }) {
+                            Text(
+                                if (showDiagnostics) stringResource(R.string.action_collapse)
+                                else stringResource(R.string.action_expand)
+                            )
                         }
                     }
 

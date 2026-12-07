@@ -111,7 +111,7 @@ object ComplexEqEngine {
     const val MAX_Q = 12.0f
     const val MIN_DELAY_MS = -2.0f
     const val MAX_DELAY_MS = 2.0f
-    const val MAX_FILTERS = 16
+    const val MAX_FILTERS = 32
 
     /**
      * Exact center frequencies (Hz) of Dolby's 77-subband hybrid QMF bank at 48 kHz,

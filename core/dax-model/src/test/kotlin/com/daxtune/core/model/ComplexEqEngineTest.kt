@@ -122,4 +122,19 @@ class ComplexEqEngineTest {
         assertEquals(2, cmd.values[0])
         assertEquals(155, cmd.values[1])
     }
+
+    @Test
+    fun supportsUpTo32ParametricFilters() {
+        val text = buildString {
+            appendLine("Preamp: -6.0 dB")
+            for (i in 1..32) {
+                val freq = 30.0 * Math.pow(600.0, (i - 1) / 31.0)
+                appendLine("Filter $i: ON PK Fc ${freq.toInt()} Hz Gain 1.5 dB Q 4.0")
+            }
+        }
+        val parsed = ComplexEqEngine.parseAutoEqText(text)
+        assertEquals(32, parsed.filters.size)
+        val compiled = ComplexEqEngine.compile(ComplexEqTuningState(filters = parsed.filters, preampDb = -6f))
+        assertEquals(ComplexEqEngine.RAW_CHANNEL_LEN, compiled.leftRaw.size)
+    }
 }
