@@ -365,6 +365,50 @@ class DaxTuneController(context: Context) {
         }
     }
 
+    fun resetGeqPreset(presetId: Int) {
+        val base = baseDocument ?: return
+        val doc = workingDocument ?: return
+        val basePreset = base.geqPresets.firstOrNull { it.id == presetId } ?: return
+        val updated = doc.geqPresets.map { if (it.id == presetId) basePreset else it }
+        workingDocument = doc.copy(geqPresets = updated)
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeGeqBands(dev, basePreset.bands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun resetOptimizerBands(tuningName: String) {
+        val base = baseDocument ?: return
+        val doc = workingDocument ?: return
+        val baseTuning = base.tunings.firstOrNull { it.name == tuningName } ?: return
+        val updated = doc.tunings.map {
+            if (it.name == tuningName) it.copy(optimizerBands = baseTuning.optimizerBands) else it
+        }
+        workingDocument = doc.copy(tunings = updated)
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(baseTuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, baseTuning.optimizerBands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun resetRegulatorBands(tuningName: String) {
+        if (!expertModeUnlocked) return
+        val base = baseDocument ?: return
+        val doc = workingDocument ?: return
+        val baseTuning = base.tunings.firstOrNull { it.name == tuningName } ?: return
+        val updated = doc.tunings.map {
+            if (it.name == tuningName) it.copy(regulatorBands = baseTuning.regulatorBands) else it
+        }
+        workingDocument = doc.copy(tunings = updated)
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(baseTuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeRegulatorBands(dev, baseTuning.regulatorBands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
     /**
      * Instant Panic Restore: reverts working state to base and pushes base curves live to DSP.
      */

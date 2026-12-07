@@ -49,6 +49,7 @@
     <string name="cat_dynamics">Динамика</string>
     <string name="cat_regulator">Защита (Regulator)</string>
     <string name="link_lr_channels">Связать L+R</string>
+    <string name="chart_selected_band">Выбранная полоса</string>
     <string name="regulator_warning_banner">АППАРАТНЫЙ РИСК: пороги защиты динамика</string>
 
     <string name="preset_save_title">Сохранить пресет</string>

@@ -1,5 +1,6 @@
 package com.daxtune.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -170,8 +172,12 @@ fun TunerScreen(controller: DaxTuneController) {
                 val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -384) else (spec?.standardMin ?: -192)
                 val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 384) else (spec?.standardMax ?: 192)
 
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(26.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (ep != null) {
                             BoolParamRow(
                                 label = "Graphic Equalizer",
@@ -198,7 +204,8 @@ fun TunerScreen(controller: DaxTuneController) {
                                 basePoints = baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
                                 minRaw = minR,
                                 maxRaw = maxR,
-                                onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) }
+                                onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) },
+                                onResetAll = { controller.resetGeqPreset(geq.id) }
                             )
                         }
                     }
@@ -211,8 +218,12 @@ fun TunerScreen(controller: DaxTuneController) {
                     val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -480) else (spec?.standardMin ?: -192)
                     val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 480) else (spec?.standardMax ?: 192)
 
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(26.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             BoolParamRow(
                                 label = "Audio Optimizer",
                                 checked = selectedTuning.getBool("audio-optimizer-enable"),
@@ -248,7 +259,8 @@ fun TunerScreen(controller: DaxTuneController) {
                                     } else {
                                         controller.updateOptimizerBand(selectedTuning.name, idx, newRaw, cur.gainRightRaw)
                                     }
-                                }
+                                },
+                                onResetAll = { controller.resetOptimizerBands(selectedTuning.name) }
                             )
                         }
                     }
@@ -428,7 +440,8 @@ fun TunerScreen(controller: DaxTuneController) {
                                     val cur = selectedTuning.regulatorBands.getOrNull(idx) ?: return@DspCurveCanvas
                                     val newLow = (newHigh - 192).coerceAtLeast(-960)
                                     controller.updateRegulatorBand(selectedTuning.name, idx, newLow, newHigh, cur.isolatedBand)
-                                }
+                                },
+                                onResetAll = { controller.resetRegulatorBands(selectedTuning.name) }
                             )
                         }
                     }
