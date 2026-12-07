@@ -47,7 +47,7 @@ import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.ExpressiveSlider
 import kotlin.math.roundToInt
 
-private enum class TunerSection { EQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
+private enum class TunerSection { EQ, IEQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
 
 @Composable
 fun TunerScreen(controller: DaxTuneController) {
@@ -89,6 +89,7 @@ fun TunerScreen(controller: DaxTuneController) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(selected = section == TunerSection.EQ, onClick = { section = TunerSection.EQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_eq)) })
+            FilterChip(selected = section == TunerSection.IEQ, onClick = { section = TunerSection.IEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_ieq)) })
             FilterChip(selected = section == TunerSection.OPTIMIZER, onClick = { section = TunerSection.OPTIMIZER }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_optimizer)) })
             FilterChip(selected = section == TunerSection.BASS, onClick = { section = TunerSection.BASS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_bass)) })
             FilterChip(selected = section == TunerSection.DYNAMICS, onClick = { section = TunerSection.DYNAMICS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_dynamics)) })
@@ -130,6 +131,47 @@ fun TunerScreen(controller: DaxTuneController) {
                             checked = ep.getBool("graphic-equalizer-enable"),
                             onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "graphic-equalizer-enable", it.toString()) }
                         )
+                    }
+                    if (geq != null) {
+                        if (ep != null) HorizontalDivider()
+                        DspCurveCanvas(
+                            title = "GEQ (${selectedProfile?.name ?: ""})",
+                            workingPoints = geq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
+                            basePoints = baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
+                            minRaw = minR,
+                            maxRaw = maxR,
+                            onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) },
+                            onResetAll = { controller.resetGeqPreset(geq.id) }
+                        )
+                    }
+                }
+
+                // Complex Equalizer (Expert only)
+                if (controller.expertModeUnlocked && selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
+                    ExpressiveTunerCard {
+                        BoolParamRow(
+                            label = "Complex Equalizer (FIR)",
+                            checked = selectedTuning.getBool("complex-equalizer-enable"),
+                            onChecked = { controller.updateTuningParam(selectedTuning.name, "complex-equalizer-enable", it.toString()) }
+                        )
+                        val leftTaps = selectedTuning.getIntList("complex-equalizer-tuning-left").size
+                        val rightTaps = selectedTuning.getIntList("complex-equalizer-tuning-right").size
+                        if (leftTaps > 0 || rightTaps > 0) {
+                            Text(
+                                text = "Complex EQ taps: L=$leftTaps, R=$rightTaps",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            TunerSection.IEQ -> {
+                val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
+                ExpressiveTunerCard {
+                    if (ep != null) {
                         BoolParamRow(
                             label = "Intelligent EQ (IEQ)",
                             checked = ep.getBool("ieq-enable"),
@@ -137,7 +179,7 @@ fun TunerScreen(controller: DaxTuneController) {
                         )
                         SliderParamRow(
                             label = "IEQ Amount",
-                            rawValue = ep.getInt("ieq-amount"),
+                            rawValue = ep.getInt("ieq-amount", 5),
                             minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-amount", it.toString()) }
                         )
@@ -162,29 +204,17 @@ fun TunerScreen(controller: DaxTuneController) {
                             }
                         }
                     }
-                    if (geq != null) {
-                        HorizontalDivider()
-                        DspCurveCanvas(
-                            title = "GEQ (${selectedProfile?.name ?: ""})",
-                            workingPoints = geq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
-                            basePoints = baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
-                            minRaw = minR,
-                            maxRaw = maxR,
-                            onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) },
-                            onResetAll = { controller.resetGeqPreset(geq.id) }
-                        )
-                    }
                 }
 
-                // Collapsible IEQ 20-Band Curve Editor
+                // Direct 20-Band IEQ Target Curve Editor
                 val activeIeqId = ep?.selectedIeqPresetId ?: workDoc.ieqPresets.firstOrNull()?.id
                 val activeIeq = workDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
                 val baseIeq = baseDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
                 if (activeIeq != null) {
-                    CollapsibleTunerCard(title = "${stringResource(R.string.tuner_ieq_curve)} (${activeIeq.name})") {
+                    ExpressiveTunerCard {
                         val ieqSpec = ParameterRegistry.findByTag("ieq-bands")!!
                         DspCurveCanvas(
-                            title = "IEQ ${activeIeq.name}",
+                            title = "${stringResource(R.string.tuner_ieq_curve)} (${activeIeq.name})",
                             workingPoints = activeIeq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
                             basePoints = baseIeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
                             minRaw = if (controller.expertModeUnlocked) ieqSpec.hardMin else ieqSpec.standardMin,
@@ -193,27 +223,6 @@ fun TunerScreen(controller: DaxTuneController) {
                             onPointChanged = { idx, newRaw -> controller.updateIeqBand(activeIeq.id, idx, newRaw) },
                             onResetAll = { controller.resetIeqPreset(activeIeq.id) }
                         )
-                    }
-                }
-
-                // Complex Equalizer (Expert only)
-                if (controller.expertModeUnlocked && selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
-                    ExpressiveTunerCard {
-                        BoolParamRow(
-                            label = "Complex Equalizer (FIR)",
-                            checked = selectedTuning.getBool("complex-equalizer-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "complex-equalizer-enable", it.toString()) }
-                        )
-                        val leftTaps = selectedTuning.getIntList("complex-equalizer-tuning-left").size
-                        val rightTaps = selectedTuning.getIntList("complex-equalizer-tuning-right").size
-                        if (leftTaps > 0 || rightTaps > 0) {
-                            Text(
-                                text = "Complex EQ taps: L=$leftTaps, R=$rightTaps",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
                     }
                 }
             }

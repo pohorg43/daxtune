@@ -79,6 +79,10 @@ class DaxTuneController(context: Context) {
         private set
 
     var livePreviewEnabled by mutableStateOf(prefs.getBoolean("live_preview_default", true))
+    var dolbyProcessingEnabled by mutableStateOf(true)
+        private set
+    var isTogglingDolby by mutableStateOf(false)
+        private set
     var expertModeUnlocked by mutableStateOf(false)
     var lastLiveStatus by mutableStateOf<String?>(null)
         private set
@@ -301,6 +305,24 @@ class DaxTuneController(context: Context) {
         }
     }
 
+    fun toggleDolbyProcessing(enabled: Boolean) {
+        if (isTogglingDolby) return
+        isTogglingDolby = true
+        dolbyProcessingEnabled = enabled
+        rootClient.setDolbyBypass(bypass = !enabled) { res ->
+            isTogglingDolby = false
+            res.onSuccess { r ->
+                if (!r.success) {
+                    dolbyProcessingEnabled = !enabled
+                    statusBanner = r.message
+                }
+            }.onFailure { t ->
+                dolbyProcessingEnabled = !enabled
+                statusBanner = "Bypass error: ${t.message}"
+            }
+        }
+    }
+
     fun updateGeqBand(presetId: Int, bandIndex: Int, rawGain: Int) {
         val doc = workingDocument ?: return
         val spec = ParameterRegistry.findByTag("graphic-equalizer-bands")
@@ -314,8 +336,20 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled) {
             val preset = updatedGeqs.firstOrNull { it.id == presetId } ?: return
+            val geqEnabled = workingDocument?.profiles
+                ?.firstOrNull { it.id == selectedProfileId }
+                ?.endpoints?.get(selectedEndpoint)
+                ?.getBool("graphic-equalizer-enable") ?: true
+            val geonFourcc = ParameterRegistry.findByTag("graphic-equalizer-enable")?.fourcc ?: 0
             val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeGeqBands(dev, preset.bands) }
+            val cmds = buildList {
+                for (dev in devices) {
+                    if (geqEnabled && geonFourcc != 0) {
+                        add(DapEffectPacketEncoder.encodeScalar(dev, geonFourcc, 1))
+                    }
+                    add(DapEffectPacketEncoder.encodeGeqBands(dev, preset.bands))
+                }
+            }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -541,17 +575,16 @@ class DaxTuneController(context: Context) {
             if (p.id != profileId) p else {
                 val eps = p.endpoints.toMutableMap()
                 val ep = eps[endpointId] ?: return@map p
-                eps[endpointId] = ep.copy(selectedIeqPresetId = ieqPresetId)
+                val params = ep.params.toMutableMap()
+                // Selecting a preset explicitly enables IEQ if it was disabled in XML/state
+                params["ieq-enable"] = RawParamEntry("ieq-enable", "true", mapOf("value" to "true"))
+                eps[endpointId] = ep.copy(selectedIeqPresetId = ieqPresetId, params = params)
                 p.copy(endpoints = eps)
             }
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
-
         if (livePreviewEnabled) {
-            val preset = doc.ieqPresets.firstOrNull { it.id == ieqPresetId } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, preset.bands) }
-            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+            sendIeqFullSync(profileId, endpointId, explicitPresetId = ieqPresetId)
         }
     }
 
@@ -565,12 +598,8 @@ class DaxTuneController(context: Context) {
             )
         }
         workingDocument = doc.copy(ieqPresets = updatedIeqs)
-
         if (livePreviewEnabled) {
-            val preset = updatedIeqs.firstOrNull { it.id == presetId } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, preset.bands) }
-            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+            sendIeqFullSync(selectedProfileId, selectedEndpoint, explicitPresetId = presetId)
         }
     }
 
@@ -581,8 +610,44 @@ class DaxTuneController(context: Context) {
         val updated = doc.ieqPresets.map { if (it.id == presetId) basePreset else it }
         workingDocument = doc.copy(ieqPresets = updated)
         if (livePreviewEnabled) {
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIeqBands(dev, basePreset.bands) }
+            sendIeqFullSync(selectedProfileId, selectedEndpoint, explicitPresetId = presetId)
+        }
+    }
+
+    /**
+     * Atomically sends [iebs, iea, ieon] to DAP in a single packet.
+     * Required because OEM SQLite custom rows may have ieq_enable=0 / preset=0 on speaker,
+     * so pushing iebs or iea alone without ieon=1 produces zero audible change.
+     */
+    private fun sendIeqFullSync(
+        profileId: Int,
+        endpointId: String,
+        explicitPresetId: Int? = null
+    ) {
+        val doc = workingDocument ?: return
+        val ep = doc.profiles.firstOrNull { it.id == profileId }?.endpoints?.get(endpointId)
+        val ieqEnabled = ep?.getBool("ieq-enable") ?: true
+        val ieqAmount = (ep?.getInt("ieq-amount", 5) ?: 5).coerceIn(0, 16)
+        val presetId = explicitPresetId ?: ep?.selectedIeqPresetId ?: doc.ieqPresets.firstOrNull()?.id
+        val preset = doc.ieqPresets.firstOrNull { it.id == presetId } ?: doc.ieqPresets.firstOrNull()
+
+        val ieonFourcc = ParameterRegistry.findByTag("ieq-enable")?.fourcc ?: 0
+        val ieaFourcc = ParameterRegistry.findByTag("ieq-amount")?.fourcc ?: 0
+        val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
+        val cmds = buildList {
+            for (dev in devices) {
+                if (preset != null && ieqEnabled) {
+                    add(DapEffectPacketEncoder.encodeIeqBands(dev, preset.bands))
+                }
+                if (ieaFourcc != 0 && ieqEnabled) {
+                    add(DapEffectPacketEncoder.encodeScalar(dev, ieaFourcc, ieqAmount))
+                }
+                if (ieonFourcc != 0) {
+                    add(DapEffectPacketEncoder.encodeScalar(dev, ieonFourcc, if (ieqEnabled) 1 else 0))
+                }
+            }
+        }
+        if (cmds.isNotEmpty()) {
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -607,6 +672,11 @@ class DaxTuneController(context: Context) {
             }
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
+
+        if (livePreviewEnabled && (xmlTag == "ieq-enable" || xmlTag == "ieq-amount")) {
+            sendIeqFullSync(profileId, endpointId)
+            return
+        }
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val intVal = when {

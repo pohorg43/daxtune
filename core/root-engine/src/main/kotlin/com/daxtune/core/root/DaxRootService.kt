@@ -98,6 +98,16 @@ class DaxRootService : RootService() {
                 }
             }
 
+            MSG_SET_BYPASS -> {
+                val bypass = req.getBoolean(KEY_BYPASS_FLAG, false)
+                val res = effectTransport.setBypass(bypass)
+                Bundle().apply {
+                    putBoolean(KEY_OK, res.success)
+                    putInt(KEY_STATUS_CODE, res.statusCode)
+                    putString(KEY_MESSAGE, res.message)
+                }
+            }
+
             MSG_COMMIT_SYSTEMLESS -> {
                 val targetXml = req.getString(KEY_XML_PATH, "")
                 val stagedFile = File(req.getString(KEY_STAGED_FILE, ""))
@@ -194,6 +204,7 @@ class DaxRootService : RootService() {
         const val MSG_TEE_VERIFY = 7
         const val MSG_SCAN_DOLBY_PROPS = 8
         const val MSG_SET_DOLBY_PROP = 9
+        const val MSG_SET_BYPASS = 10
 
         const val KEY_OK = "ok"
         const val KEY_MESSAGE = "message"
@@ -244,5 +255,6 @@ class DaxRootService : RootService() {
         const val KEY_PROP_KEY = "prop_key"
         const val KEY_PROP_VAL = "prop_val"
         const val KEY_PROP_PERSIST_FLAG = "prop_persist_flag"
+        const val KEY_BYPASS_FLAG = "bypass_flag"
     }
 }

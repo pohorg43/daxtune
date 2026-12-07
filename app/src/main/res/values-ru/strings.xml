@@ -32,12 +32,18 @@
     <string name="conflict_title">Обнаружено перекрытие сторонним модулем</string>
     <string name="conflict_body">Модуль «%1$s» (%2$s) перекрыл ваш коммит DaxTune. Перепримените оверлей или проверьте порядок модулей.</string>
 
-    <string name="label_config_layer">Активный слой конфига</string>
-    <string name="base_oem_stock">Сток OEM (без оверлея)</string>
-    <string name="layer_on_top_of">Поверх %1$s</string>
-    <string name="layer_pure_oem">Чистый сток OEM</string>
-    <string name="golden_backup_ready">Golden Stock Бэкап: защищён</string>
-    <string name="golden_backup_pending">Golden Stock Бэкап: создание…</string>
+    <string name="dolby_master_title">Обработка Dolby</string>
+    <string name="dolby_master_on">Включена — все модули DSP активны</string>
+    <string name="dolby_master_off">Выключена — чистый обход (bypass)</string>
+
+    <string name="settings_use_mod_xml">Использовать XML стороннего модуля</string>
+    <string name="settings_use_mod_xml_on">База: текущий XML модуля (%1$s)</string>
+    <string name="settings_use_mod_xml_off">База: чистый заводской сток OEM</string>
+    <string name="settings_use_mod_xml_none">Сторонний модуль не обнаружен — используется сток OEM</string>
+
+    <string name="diag_xml_source">Источник XML</string>
+    <string name="diag_active_xml">Активный XML</string>
+    <string name="base_oem_stock">Сток OEM (без подмены)</string>
 
     <string name="action_commit">Применить</string>
     <string name="action_panic_restore">Сбросить</string>
@@ -75,6 +81,7 @@
     <string name="profile_game">Игра</string>
     <string name="profile_voice">Голос</string>
     <string name="cat_eq">Эквалайзер</string>
+    <string name="cat_ieq">Умный EQ</string>
     <string name="cat_optimizer">Оптимайзер</string>
     <string name="cat_bass">Бас и объём</string>
     <string name="cat_dynamics">Динамика</string>
@@ -148,9 +155,4 @@
     <string name="saved_presets_empty">Пресеты ещё не сохранены.</string>
 
     <string name="inspector_env_title">Диагностика стека Dolby</string>
-    <string name="inspector_tee_title">Live-монитор DSP (dap.param.tee)</string>
-    <string name="inspector_tee_desc">Временно включает vendor.dolby.dap.param.tee=2 во время воспроизведения для перехвата реально применённых DSP-параметров из logcat и сразу сбрасывает в 0.</string>
-    <string name="inspector_tee_capture">Снять дамп DSP</string>
-    <string name="inspector_tee_running">Захват параметров DSP…</string>
-    <string name="inspector_tee_empty">Кадры не захвачены — запустите воспроизведение музыки и нажмите снова.</string>
 </resources>

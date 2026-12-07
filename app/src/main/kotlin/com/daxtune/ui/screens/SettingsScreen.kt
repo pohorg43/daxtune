@@ -142,8 +142,25 @@ fun SettingsScreen(controller: DaxTuneController) {
             )
         }
 
-        // Hardware Safety & Expert Mode Card
+        // Hardware Safety & Overlay Card
         ExpressiveSettingsCard(title = stringResource(R.string.settings_safety)) {
+            val mod = controller.env?.externalMod
+            val hasExternalMod = mod?.isExternalMod == true && controller.oemStockXmlRaw != null
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_use_mod_xml),
+                subtitle = when {
+                    !hasExternalMod -> stringResource(R.string.settings_use_mod_xml_none)
+                    !controller.useOemStockAsBase -> stringResource(
+                        R.string.settings_use_mod_xml_on,
+                        mod.moduleId.ifBlank { "Mod" }
+                    )
+                    else -> stringResource(R.string.settings_use_mod_xml_off)
+                },
+                checked = hasExternalMod && !controller.useOemStockAsBase,
+                enabled = hasExternalMod,
+                onCheckedChange = { useMod -> controller.switchBaseLayer(useOemStock = !useMod) }
+            )
+            HorizontalDivider()
             SettingsToggleRow(
                 title = stringResource(R.string.expert_mode_title),
                 subtitle = stringResource(R.string.expert_mode_desc),
@@ -180,7 +197,7 @@ fun SettingsScreen(controller: DaxTuneController) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = "Package: ${BuildConfig.APPLICATION_ID} • GPL-3.0",
+                text = "GPL-3.0",
                 style = MaterialTheme.typography.labelSmall,
                 fontFamily = FontFamily.Monospace,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -219,21 +236,28 @@ private fun SettingsToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val contentAlpha = if (enabled) 1f else 0.45f
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(text = title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha)
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha)
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
     }
 }

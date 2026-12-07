@@ -173,6 +173,19 @@ class DaxRootClient(private val context: Context) {
         }
     }
 
+    fun setDolbyBypass(bypass: Boolean, onResult: (Result<LiveApplyResult>) -> Unit) {
+        val req = Bundle().apply { putBoolean(DaxRootService.KEY_BYPASS_FLAG, bypass) }
+        sendRequest(DaxRootService.MSG_SET_BYPASS, req) { res ->
+            onResult(res.map { b ->
+                LiveApplyResult(
+                    success = b.getBoolean(DaxRootService.KEY_OK, false),
+                    statusCode = b.getInt(DaxRootService.KEY_STATUS_CODE, -1),
+                    message = b.getString(DaxRootService.KEY_MESSAGE, "")
+                )
+            })
+        }
+    }
+
     fun commitSystemless(targetXmlPath: String, patchedXml: String, onResult: (Result<String>) -> Unit) {
         ipcDir.mkdirs()
         val staged = File(ipcDir, "staged_commit.xml").apply { writeText(patchedXml) }

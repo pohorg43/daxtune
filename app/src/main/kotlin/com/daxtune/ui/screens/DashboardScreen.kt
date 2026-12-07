@@ -18,11 +18,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.root.ConfigSourceType
 import com.daxtune.state.DaxTuneController
-import com.daxtune.ui.components.ExpressiveLoadingIndicator
 
 @Composable
 fun DashboardScreen(controller: DaxTuneController) {
@@ -111,6 +110,57 @@ fun DashboardScreen(controller: DaxTuneController) {
                         text = stringResource(R.string.dashboard_pending_only, diffCount),
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.9f)
+                    )
+                }
+            }
+        }
+
+        // Master Dolby Processing Toggle Card (hardware-clean EFFECT_PARAM_SET_BYPASS)
+        if (env != null) {
+            val masterOn = controller.dolbyProcessingEnabled
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(26.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (masterOn) MaterialTheme.colorScheme.secondaryContainer
+                    else MaterialTheme.colorScheme.surfaceContainerLow
+                ),
+                border = BorderStroke(
+                    width = 1.dp,
+                    color = if (masterOn) MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f).padding(end = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = stringResource(R.string.dolby_master_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = if (masterOn) MaterialTheme.colorScheme.onSecondaryContainer
+                            else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (masterOn) stringResource(R.string.dolby_master_on)
+                            else stringResource(R.string.dolby_master_off),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (masterOn) MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = masterOn,
+                        enabled = !controller.isTogglingDolby,
+                        onCheckedChange = { controller.toggleDolbyProcessing(it) }
                     )
                 }
             }
@@ -209,65 +259,16 @@ fun DashboardScreen(controller: DaxTuneController) {
             }
         }
 
-        // Active Config Layer Card (NLSound / External Mod / True OEM Stock)
+        // Integrated Dolby Stack Diagnostics (with external module info, without noise)
         if (env != null) {
             val mod = env.externalMod
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(26.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = stringResource(R.string.label_config_layer),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    val sourceLabel = when (mod.sourceType) {
-                        ConfigSourceType.OEM_STOCK -> stringResource(R.string.base_oem_stock)
-                        ConfigSourceType.DAXTUNE_OVERLAY -> "DaxTune Overlay (zz_daxtune_overlay)"
-                        ConfigSourceType.BIND_MOUNT -> "${mod.moduleId} (bind-mount)"
-                        ConfigSourceType.OVERLAYFS -> "${mod.moduleId} (OverlayFS)"
-                        ConfigSourceType.NOMOUNT_OR_HIDDEN -> "${mod.moduleId} (NoMount / VFS)"
-                    }
-                    Text(
-                        text = sourceLabel,
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    if (mod.isExternalMod && controller.oemStockXmlRaw != null) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilterChip(
-                                selected = !controller.useOemStockAsBase,
-                                onClick = { controller.switchBaseLayer(false) },
-                                shape = RoundedCornerShape(50),
-                                label = { Text(stringResource(R.string.layer_on_top_of, mod.moduleId.ifBlank { "Mod" })) }
-                            )
-                            FilterChip(
-                                selected = controller.useOemStockAsBase,
-                                onClick = { controller.switchBaseLayer(true) },
-                                shape = RoundedCornerShape(50),
-                                label = { Text(stringResource(R.string.layer_pure_oem)) }
-                            )
-                        }
-                    }
-                    HorizontalDivider()
-                    Text(
-                        text = if (env.goldenBackupExists) {
-                            stringResource(R.string.golden_backup_ready)
-                        } else {
-                            stringResource(R.string.golden_backup_pending)
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            val sourceLabel = when (mod.sourceType) {
+                ConfigSourceType.OEM_STOCK -> stringResource(R.string.base_oem_stock)
+                ConfigSourceType.DAXTUNE_OVERLAY -> "DaxTune Overlay (zz_daxtune_overlay)"
+                ConfigSourceType.BIND_MOUNT -> "${mod.moduleId} (bind-mount)"
+                ConfigSourceType.OVERLAYFS -> "${mod.moduleId} (OverlayFS)"
+                ConfigSourceType.NOMOUNT_OR_HIDDEN -> "${mod.moduleId} (NoMount / VFS)"
             }
-        }
-
-        // Integrated Diagnostics & Live DSP Monitor (moved cleanly from Inspector)
-        if (env != null) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(26.dp),
@@ -293,78 +294,18 @@ fun DashboardScreen(controller: DaxTuneController) {
                         }
                     }
 
-                    // Always-visible compact summary + Live Tee verification
-                    DiagLine("Active XML", env.activeXmlPath.ifBlank { "not found" })
-                    DiagLine(
-                        "SQLite Cache",
-                        if (env.sqliteDbPath.isNotBlank()) "${env.sqliteDbSizeKb} KB • MD5 ${env.sqliteSignatureMd5.take(12)}"
-                        else "not found"
-                    )
+                    DiagLine(stringResource(R.string.diag_active_xml), env.activeXmlPath.ifBlank { "not found" })
+                    DiagLine(stringResource(R.string.diag_xml_source), sourceLabel)
 
                     AnimatedVisibility(visible = showDiagnostics) {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             HorizontalDivider()
                             DiagLine("RootService", "UID=${env.rootUid}, PID=${env.rootPid} (${env.selinuxContext})")
+                            if (mod.isExternalMod && mod.sourcePath.isNotBlank()) {
+                                DiagLine("Module Source", mod.sourcePath)
+                            }
                             if (env.spatializerXmlPath.isNotBlank()) {
                                 DiagLine("Spatializer XML", env.spatializerXmlPath)
-                            }
-                            DiagLine("Active SHA-256", env.externalMod.activeSha256.take(28))
-                            if (env.externalMod.oemStockSha256.isNotBlank()) {
-                                DiagLine("OEM Stock SHA-256", env.externalMod.oemStockSha256.take(28))
-                            }
-
-                            HorizontalDivider()
-                            Text(
-                                text = stringResource(R.string.inspector_tee_title),
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = stringResource(R.string.inspector_tee_desc),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                OutlinedButton(
-                                    onClick = { controller.runTeeVerification() },
-                                    enabled = !controller.isTeeRunning,
-                                    shape = RoundedCornerShape(50),
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Text(
-                                        if (controller.isTeeRunning) stringResource(R.string.inspector_tee_running)
-                                        else stringResource(R.string.inspector_tee_capture)
-                                    )
-                                }
-                                if (controller.isTeeRunning) {
-                                    ExpressiveLoadingIndicator(size = 38.dp)
-                                }
-                            }
-                            val tee = controller.teeResult
-                            if (tee != null) {
-                                if (tee.parsedParams.isNotEmpty()) {
-                                    tee.parsedParams.entries.take(24).forEach { (k, v) ->
-                                        Text(
-                                            text = "$k = ${v.take(60)}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            fontFamily = FontFamily.Monospace
-                                        )
-                                    }
-                                } else if (tee.lines.isNotEmpty()) {
-                                    tee.lines.take(16).forEach { line ->
-                                        Text(line, style = MaterialTheme.typography.labelSmall, fontFamily = FontFamily.Monospace)
-                                    }
-                                } else {
-                                    Text(
-                                        text = tee.error.ifBlank { stringResource(R.string.inspector_tee_empty) },
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
                             }
 
                             // Raw XML Tuning Inspector when Expert Mode unlocked
