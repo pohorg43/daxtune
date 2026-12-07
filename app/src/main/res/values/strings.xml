@@ -4,11 +4,27 @@
     <string name="status_root_error">RootService Error</string>
 
     <string name="nav_dashboard">Overview</string>
-    <string name="nav_tuner">Tuner</string>
+    <string name="nav_tuning">Tuning</string>
     <string name="nav_presets">Presets</string>
-    <string name="nav_inspector">Inspector</string>
+    <string name="nav_settings">Settings</string>
 
-    <string name="dashboard_pending_changes">Pending edits: %1$d • Overlay: %2$s</string>
+    <string name="dashboard_pending_only">Pending edits: %1$d</string>
+    <string name="action_expand">Details</string>
+    <string name="action_collapse">Hide</string>
+    <string name="settings_appearance">Appearance</string>
+    <string name="settings_theme">Theme</string>
+    <string name="theme_system">System</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_light">Light</string>
+    <string name="settings_dynamic_color">Dynamic Color (Monet)</string>
+    <string name="settings_dynamic_color_desc">Match system wallpaper palette on Android 12+.</string>
+    <string name="settings_behavior">Audio &amp; Behavior</string>
+    <string name="settings_live_default_desc">Apply DSP adjustments immediately via AudioEffect DAP.</string>
+    <string name="settings_auto_route">Auto-follow Audio Route</string>
+    <string name="settings_auto_route_desc">Automatically switch tuning target when plugging headphones or Bluetooth.</string>
+    <string name="settings_safety">Safety &amp; Overlay</string>
+    <string name="settings_about">About</string>
+    <string name="settings_about_desc">Lightweight open-source Dolby DAX3 analyzer, live tuner, and systemless config manager.</string>
     <string name="overlay_active">Active</string>
     <string name="overlay_inactive">Not installed</string>
 

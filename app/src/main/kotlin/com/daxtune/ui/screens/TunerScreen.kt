@@ -39,6 +39,7 @@ import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
+import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import kotlin.math.roundToInt
 
 private enum class TunerSection { EQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR }
@@ -50,9 +51,10 @@ fun TunerScreen(controller: DaxTuneController) {
     if (workDoc == null || baseDoc == null) {
         Column(
             modifier = Modifier.fillMaxSize().padding(24.dp),
-            verticalArrangement = Arrangement.Center,
+            verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            ExpressiveLoadingIndicator(size = 56.dp)
             Text(stringResource(R.string.status_probing))
         }
         return
@@ -76,11 +78,16 @@ fun TunerScreen(controller: DaxTuneController) {
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Live Preview Bar
-        Card(modifier = Modifier.fillMaxWidth()) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
@@ -88,7 +95,7 @@ fun TunerScreen(controller: DaxTuneController) {
                     Text(
                         text = stringResource(R.string.live_preview_title),
                         style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.SemiBold
                     )
                     Text(
                         text = controller.lastLiveStatus ?: stringResource(R.string.live_preview_ready),
@@ -271,8 +278,13 @@ fun TunerScreen(controller: DaxTuneController) {
                 if (selectedTuning != null) {
                     val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
                     val bebSpec = ParameterRegistry.findByTag("bass-enhancer-boost")!!
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (ep != null) {
                                 BoolParamRow(
                                     label = "Bass Enhancer",
@@ -341,8 +353,13 @@ fun TunerScreen(controller: DaxTuneController) {
                 val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
                 if (ep != null && selectedTuning != null) {
                     val vmbSpec = ParameterRegistry.findByTag("volmax-boost")!!
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+                    ) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             BoolParamRow(
                                 label = "Volume Leveler",
                                 checked = ep.getBool("volume-leveler-enable"),
@@ -403,9 +420,11 @@ fun TunerScreen(controller: DaxTuneController) {
                 if (controller.expertModeUnlocked && selectedTuning != null) {
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f))
+                        shape = RoundedCornerShape(26.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
-                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                             Text(
                                 text = stringResource(R.string.regulator_warning_banner),
                                 style = MaterialTheme.typography.labelMedium,

@@ -20,16 +20,30 @@ import com.daxtune.core.model.SemanticPatch
 import com.daxtune.core.root.DaxRootClient
 import com.daxtune.core.root.DolbyDeviceEnvironment
 import com.daxtune.core.root.TeeVerificationResult
+import com.daxtune.ui.theme.ThemeMode
 import java.io.File
 
 class DaxTuneController(context: Context) {
 
     private val appContext = context.applicationContext
+    private val prefs = appContext.getSharedPreferences("daxtune_prefs", Context.MODE_PRIVATE)
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val rootClient = DaxRootClient(appContext)
     private val xmlAdapter = LosslessDax3XmlAdapter()
     private val presetsDir = File(appContext.filesDir, "presets").apply { mkdirs() }
     private var userManuallySelectedRoute = false
+
+    var themeMode by mutableStateOf(
+        runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name)!!) }
+            .getOrDefault(ThemeMode.SYSTEM)
+    )
+        private set
+
+    var useDynamicColor by mutableStateOf(prefs.getBoolean("dynamic_color", true))
+        private set
+
+    var autoFollowRoute by mutableStateOf(prefs.getBoolean("auto_follow_route", true))
+        private set
 
     var isLoading by mutableStateOf(true)
         private set
@@ -61,7 +75,7 @@ class DaxTuneController(context: Context) {
     var detectedAudioDeviceMask by mutableStateOf(DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER)
         private set
 
-    var livePreviewEnabled by mutableStateOf(true)
+    var livePreviewEnabled by mutableStateOf(prefs.getBoolean("live_preview_default", true))
     var expertModeUnlocked by mutableStateOf(false)
     var lastLiveStatus by mutableStateOf<String?>(null)
         private set
@@ -82,13 +96,37 @@ class DaxTuneController(context: Context) {
             return SemanticPatch.diff(base, work, name = "DaxTune Diff", baseSha256 = baseSha)
         }
 
+    fun updateThemeMode(mode: ThemeMode) {
+        themeMode = mode
+        prefs.edit().putString("theme_mode", mode.name).apply()
+    }
+
+    fun updateDynamicColor(enabled: Boolean) {
+        useDynamicColor = enabled
+        prefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun updateAutoFollowRoute(enabled: Boolean) {
+        autoFollowRoute = enabled
+        prefs.edit().putBoolean("auto_follow_route", enabled).apply()
+        if (enabled) {
+            userManuallySelectedRoute = false
+            detectActiveAudioRoute(autoSelect = true)
+        }
+    }
+
+    fun updateLivePreviewDefault(enabled: Boolean) {
+        livePreviewEnabled = enabled
+        prefs.edit().putBoolean("live_preview_default", enabled).apply()
+    }
+
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-            detectActiveAudioRoute(autoSelect = !userManuallySelectedRoute)
+            detectActiveAudioRoute(autoSelect = autoFollowRoute && !userManuallySelectedRoute)
         }
 
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-            detectActiveAudioRoute(autoSelect = !userManuallySelectedRoute)
+            detectActiveAudioRoute(autoSelect = autoFollowRoute && !userManuallySelectedRoute)
         }
     }
 

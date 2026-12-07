@@ -1,5 +1,6 @@
 package com.daxtune.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,11 +10,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -25,6 +27,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.stringResource
@@ -47,12 +50,14 @@ fun PresetsScreen(controller: DaxTuneController) {
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            title = { Text(stringResource(R.string.preset_save_title)) },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text(stringResource(R.string.preset_save_title), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = presetNameInput,
                     onValueChange = { presetNameInput = it },
                     label = { Text(stringResource(R.string.preset_name_hint)) },
+                    shape = RoundedCornerShape(16.dp),
                     singleLine = true
                 )
             },
@@ -72,12 +77,14 @@ fun PresetsScreen(controller: DaxTuneController) {
     if (showImportDialog) {
         AlertDialog(
             onDismissRequest = { showImportDialog = false },
-            title = { Text(stringResource(R.string.preset_import_title)) },
+            shape = RoundedCornerShape(28.dp),
+            title = { Text(stringResource(R.string.preset_import_title), fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = importJsonInput,
                     onValueChange = { importJsonInput = it },
                     label = { Text("JSON Diff") },
+                    shape = RoundedCornerShape(16.dp),
                     maxLines = 8
                 )
             },
@@ -99,32 +106,41 @@ fun PresetsScreen(controller: DaxTuneController) {
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Action row
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Button(
                 onClick = { showSaveDialog = true },
                 enabled = diff.entries.isNotEmpty(),
-                modifier = Modifier.weight(1f)
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.weight(1f).height(46.dp)
             ) {
-                Text(stringResource(R.string.preset_save_title))
+                Text(stringResource(R.string.preset_save_title), fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(
                 onClick = { showImportDialog = true },
-                modifier = Modifier.weight(1f)
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.weight(1f).height(46.dp)
             ) {
-                Text(stringResource(R.string.action_import))
+                Text(stringResource(R.string.action_import), fontWeight = FontWeight.SemiBold)
             }
         }
 
-        // Current Diff vs Base
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
                         text = stringResource(R.string.diff_section_title, diff.entries.size),
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     if (diff.entries.isNotEmpty()) {
@@ -151,12 +167,16 @@ fun PresetsScreen(controller: DaxTuneController) {
             }
         }
 
-        // Saved Presets
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        ) {
+            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = stringResource(R.string.saved_presets_title),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold
                 )
                 if (controller.savedPresets.isEmpty()) {
@@ -170,10 +190,11 @@ fun PresetsScreen(controller: DaxTuneController) {
                         if (i > 0) HorizontalDivider()
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                                 Text(
                                     text = "${p.entries.size} params",
                                     style = MaterialTheme.typography.labelSmall,
@@ -196,17 +217,6 @@ fun PresetsScreen(controller: DaxTuneController) {
                 }
             }
         }
-
-        // Uninstall systemless overlay module
-        if (controller.env?.daxTuneModuleInstalled == true) {
-            OutlinedButton(
-                onClick = { controller.removeSystemlessOverlay() },
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(stringResource(R.string.action_remove_overlay))
-            }
-        }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(10.dp))
     }
 }

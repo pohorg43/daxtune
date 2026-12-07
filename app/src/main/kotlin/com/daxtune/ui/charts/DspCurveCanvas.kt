@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -62,13 +64,13 @@ data class CurvePoint(
 )
 
 /**
- * Material 3 Expressive frequency-response editor inspired by modern parametric/graphic EQ UX:
- * - Uniform perceptual-band horizontal spacing (Dolby's 20 bands are already Bark/ERB spaced),
- *   so all 20 handles are aligned, balanced, and easy to grab on touchscreens.
- * - Smart hit-tested drag: ONLY grabs & blocks parent scroll when the finger lands directly on a
- *   band handle (and graph is unlocked). Touching empty graph area never blocks vertical scrolling.
- * - Dedicated Lock toggle button + Reset-curve button in the header.
- * - Highlighted vertical band column + dashed Base/Stock comparison curve + fine slider below.
+ * Material 3 Expressive frequency-response editor:
+ * - Uniform Bark/ERB band horizontal spacing across all 20 Dolby bands.
+ * - Uses rememberUpdatedState + stable pointerInput(workingPoints.size) so dragging a point
+ *   NEVER cancels/freezes when state updates!
+ * - Smart hit-tested drag: ONLY grabs & blocks parent scroll when touching within 28dp of a node
+ *   (and unlocked). Swiping empty space scrolls the page smoothly.
+ * - Crisp circular Reset (counter-clockwise arrow) and Lock buttons in the header.
  */
 @Composable
 fun DspCurveCanvas(
@@ -91,6 +93,14 @@ fun DspCurveCanvas(
     val selectedPoint = workingPoints[safeIndex]
     val baseSelectedPoint = basePoints.getOrNull(safeIndex)
 
+    // Keep latest lambdas/state without restarting pointerInput mid-drag!
+    val latestPoints by rememberUpdatedState(workingPoints)
+    val latestMinRaw by rememberUpdatedState(minRaw)
+    val latestMaxRaw by rememberUpdatedState(maxRaw)
+    val latestStepRaw by rememberUpdatedState(stepRaw)
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestOnChanged by rememberUpdatedState(onPointChanged)
+
     val density = LocalDensity.current
     val hitRadiusPx = with(density) { 28.dp.toPx() }
     val dragSlopPx = with(density) { 8.dp.toPx() }
@@ -99,29 +109,29 @@ fun DspCurveCanvas(
     val zeroLineColor = accentColor.copy(alpha = 0.65f)
     val baseLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
     val chartBgColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    val borderColor = accentColor.copy(alpha = if (isLocked) 0.28f else 0.55f)
+    val borderColor = accentColor.copy(alpha = if (isLocked) 0.25f else 0.58f)
     val surfaceColor = MaterialTheme.colorScheme.surface
-    val rawSpan = (maxRaw - minRaw).coerceAtLeast(16)
 
-    fun indexToX(idx: Int, width: Float): Float {
+    fun indexToX(idx: Int, count: Int, width: Float): Float {
         val pad = 22f
-        if (workingPoints.size <= 1) return width / 2f
-        val norm = idx.toFloat() / (workingPoints.size - 1).toFloat()
-        return pad + norm * (width - pad * 2f)
+        if (count <= 1) return width / 2f
+        return pad + (idx.toFloat() / (count - 1).toFloat()) * (width - pad * 2f)
     }
 
-    fun rawToY(raw: Int, height: Float): Float {
+    fun rawToY(raw: Int, minR: Int, maxR: Int, height: Float): Float {
         val pad = 22f
-        val norm = ((raw - minRaw).toFloat() / rawSpan.toFloat()).coerceIn(0f, 1f)
+        val span = (maxR - minR).coerceAtLeast(16)
+        val norm = ((raw - minR).toFloat() / span.toFloat()).coerceIn(0f, 1f)
         return height - pad - norm * (height - pad * 2f)
     }
 
-    fun yToRaw(y: Float, height: Float): Int {
+    fun yToRaw(y: Float, minR: Int, maxR: Int, stepR: Int, height: Float): Int {
         val pad = 22f
+        val span = (maxR - minR).coerceAtLeast(16)
         val norm = (1f - ((y - pad) / (height - pad * 2f))).coerceIn(0f, 1f)
-        val raw = (minRaw + norm * rawSpan).roundToInt()
-        val snapped = (raw.toFloat() / stepRaw).roundToInt() * stepRaw
-        return snapped.coerceIn(minRaw, maxRaw)
+        val raw = (minR + norm * span).roundToInt()
+        val snapped = (raw.toFloat() / stepR).roundToInt() * stepR
+        return snapped.coerceIn(minR, maxR)
     }
 
     fun formatFreq(hz: Int): String = if (hz >= 1000) {
@@ -136,18 +146,18 @@ fun DspCurveCanvas(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        // Expressive Header Row: Title + circular Reset & Lock icon buttons
+        // Expressive Header Row: Title + crisp circular Reset & Lock icon buttons
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 10.dp),
+                .padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -157,21 +167,29 @@ fun DspCurveCanvas(
                         enabled = hasAnyChanges,
                         onClick = onResetAll
                     ) { iconColor ->
-                        // Crisp Reset arrow icon
+                        // Clean Material-style counter-clockwise reset arrow (↺)
                         Canvas(modifier = Modifier.size(18.dp)) {
                             val s = size.minDimension
-                            val stroke = Stroke(width = s * 0.12f, cap = StrokeCap.Round)
+                            val sw = s * 0.115f
+                            val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            // Open circular arc from 220° sweeping +290° clockwise back to top-left
                             drawArc(
                                 color = iconColor,
-                                startAngle = -45f,
-                                sweepAngle = 285f,
+                                startAngle = -140f,
+                                sweepAngle = 290f,
                                 useCenter = false,
-                                topLeft = Offset(s * 0.14f, s * 0.14f),
-                                size = Size(s * 0.72f, s * 0.72f),
+                                topLeft = Offset(s * 0.16f, s * 0.16f),
+                                size = Size(s * 0.68f, s * 0.68f),
                                 style = stroke
                             )
-                            drawLine(iconColor, Offset(s * 0.16f, s * 0.16f), Offset(s * 0.16f, s * 0.42f), strokeWidth = s * 0.12f, cap = StrokeCap.Round)
-                            drawLine(iconColor, Offset(s * 0.16f, s * 0.42f), Offset(s * 0.42f, s * 0.42f), strokeWidth = s * 0.12f, cap = StrokeCap.Round)
+                            // Clean chevron arrowhead at top-left start of arc
+                            val tip = Offset(s * 0.22f, s * 0.28f)
+                            val arrowPath = Path().apply {
+                                moveTo(tip.x + s * 0.02f, tip.y - s * 0.17f)
+                                lineTo(tip.x - s * 0.04f, tip.y + s * 0.04f)
+                                lineTo(tip.x + s * 0.19f, tip.y + s * 0.03f)
+                            }
+                            drawPath(arrowPath, color = iconColor, style = stroke)
                         }
                     }
                 }
@@ -180,29 +198,26 @@ fun DspCurveCanvas(
                     enabled = true,
                     onClick = { isLocked = !isLocked }
                 ) { iconColor ->
-                    // Crisp Lock / Unlock icon
                     Canvas(modifier = Modifier.size(18.dp)) {
                         val w = size.width
                         val h = size.height
-                        val sw = w * 0.11f
-                        val stroke = Stroke(width = sw, cap = StrokeCap.Round)
-                        // Padlock body
+                        val sw = w * 0.115f
+                        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
                         drawRoundRect(
                             color = iconColor,
-                            topLeft = Offset(w * 0.2f, h * 0.46f),
-                            size = Size(w * 0.6f, h * 0.42f),
-                            cornerRadius = CornerRadius(w * 0.12f, w * 0.12f),
+                            topLeft = Offset(w * 0.20f, h * 0.47f),
+                            size = Size(w * 0.60f, h * 0.40f),
+                            cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
                             style = stroke
                         )
-                        // Shackle (closed when locked, lifted when unlocked)
-                        val shackleLift = if (isLocked) 0f else -h * 0.08f
+                        val shackleLift = if (isLocked) 0f else -h * 0.07f
                         drawArc(
                             color = iconColor,
                             startAngle = 180f,
-                            sweepAngle = if (isLocked) 180f else 145f,
+                            sweepAngle = if (isLocked) 180f else 140f,
                             useCenter = false,
-                            topLeft = Offset(w * 0.3f, h * 0.16f + shackleLift),
-                            size = Size(w * 0.4f, h * 0.42f),
+                            topLeft = Offset(w * 0.30f, h * 0.18f + shackleLift),
+                            size = Size(w * 0.40f, h * 0.40f),
                             style = stroke
                         )
                     }
@@ -213,27 +228,30 @@ fun DspCurveCanvas(
         // Framed Rounded Chart Surface
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(22.dp),
+            shape = RoundedCornerShape(24.dp),
             color = chartBgColor,
             border = BorderStroke(1.5.dp, borderColor)
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(210.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .pointerInput(workingPoints, minRaw, maxRaw, isLocked) {
+                    .height(215.dp)
+                    .clip(RoundedCornerShape(24.dp))
+                    // Stable key (point count ONLY!) so dragging NEVER cancels the gesture coroutine!
+                    .pointerInput(workingPoints.size) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             val w = size.width.toFloat()
                             val h = size.height.toFloat()
+                            val pts = latestPoints
+                            val minR = latestMinRaw
+                            val maxR = latestMaxRaw
 
-                            // Find nearest band node in 2D space
                             var nearestIdx = 0
                             var nearestDist = Float.MAX_VALUE
-                            workingPoints.forEachIndexed { idx, pt ->
-                                val dx = indexToX(idx, w) - down.position.x
-                                val dy = rawToY(pt.rawValue, h) - down.position.y
+                            pts.forEachIndexed { idx, pt ->
+                                val dx = indexToX(idx, pts.size, w) - down.position.x
+                                val dy = rawToY(pt.rawValue, minR, maxR, h) - down.position.y
                                 val dist = hypot(dx, dy)
                                 if (dist < nearestDist) {
                                     nearestDist = dist
@@ -241,35 +259,41 @@ fun DspCurveCanvas(
                                 }
                             }
 
-                            val grabbedNode = !isLocked && nearestDist <= hitRadiusPx
+                            val grabbedNode = !latestLocked && nearestDist <= hitRadiusPx
                             if (grabbedNode) {
-                                // Grabbed a specific band node -> block parent scroll & drag vertically!
                                 selectedIndex = nearestIdx
                                 down.consume()
+                                var lastSentRaw = pts[nearestIdx].rawValue
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) break
                                     change.consume()
-                                    val newRaw = yToRaw(change.position.y, h)
-                                    if (newRaw != workingPoints[nearestIdx].rawValue) {
-                                        onPointChanged(nearestIdx, newRaw)
+                                    val newRaw = yToRaw(
+                                        change.position.y,
+                                        latestMinRaw,
+                                        latestMaxRaw,
+                                        latestStepRaw,
+                                        h
+                                    )
+                                    if (newRaw != lastSentRaw) {
+                                        lastSentRaw = newRaw
+                                        latestOnChanged(nearestIdx, newRaw)
                                     }
                                 }
                             } else {
-                                // Touched empty space (or locked): DO NOT consume move so parent verticalScroll works!
-                                // Only select nearest band horizontally if user completes a clean tap.
+                                // Empty area or locked: allow vertical page scrolling cleanly,
+                                // select column only on quick tap.
                                 var moved = false
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     if (!change.pressed) {
                                         if (!moved && !change.isConsumed) {
-                                            // Select nearest horizontal column on clean tap
                                             var bestCol = 0
                                             var bestDx = Float.MAX_VALUE
-                                            workingPoints.indices.forEach { idx ->
-                                                val d = abs(indexToX(idx, w) - down.position.x)
+                                            pts.indices.forEach { idx ->
+                                                val d = abs(indexToX(idx, pts.size, w) - down.position.x)
                                                 if (d < bestDx) {
                                                     bestDx = d
                                                     bestCol = idx
@@ -285,7 +309,7 @@ fun DspCurveCanvas(
                                     )
                                     if (distMoved > dragSlopPx) {
                                         moved = true
-                                        break // Hand off seamlessly to parent verticalScroll
+                                        break
                                     }
                                 }
                             }
@@ -294,19 +318,17 @@ fun DspCurveCanvas(
             ) {
                 val w = size.width
                 val h = size.height
+                val count = workingPoints.size
 
-                // Uniform 6-column vertical grid aligned to chart frame
-                val vCols = 6
-                for (c in 1 until vCols) {
-                    val x = w * c / vCols
+                for (c in 1 until 6) {
+                    val x = w * c / 6f
                     drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
                 }
 
-                // Horizontal dB grid lines (every 6 dB = 96 raw ticks)
                 var tick = (minRaw / 96) * 96
                 while (tick <= maxRaw) {
                     if (tick in minRaw..maxRaw) {
-                        val y = rawToY(tick, h)
+                        val y = rawToY(tick, minRaw, maxRaw, h)
                         val isZero = tick == 0
                         drawLine(
                             color = if (isZero) zeroLineColor else gridColor,
@@ -318,25 +340,25 @@ fun DspCurveCanvas(
                     tick += 96
                 }
 
-                // Vertical translucent pill highlight behind selected band (hxaudio style)
-                val selX = indexToX(safeIndex, w)
-                val pillWidth = ((w - 44f) / workingPoints.size.coerceAtLeast(1)).coerceIn(26f, 44f)
+                // Vertical pill highlight behind selected band
+                val selX = indexToX(safeIndex, count, w)
+                val pillWidth = ((w - 44f) / count.coerceAtLeast(1)).coerceIn(26f, 44f)
                 drawRoundRect(
-                    color = accentColor.copy(alpha = 0.14f),
+                    color = accentColor.copy(alpha = 0.15f),
                     topLeft = Offset(selX - pillWidth / 2f, 6f),
                     size = Size(pillWidth, h - 12f),
                     cornerRadius = CornerRadius(pillWidth / 2f, pillWidth / 2f)
                 )
 
-                // Base (Stock / Mod) dashed comparison curve
+                // Base (Stock / Mod) dashed reference curve
                 if (basePoints.size >= 2) {
                     val basePath = Path()
                     basePoints.forEachIndexed { idx, pt ->
-                        val x = indexToX(idx, w)
-                        val y = rawToY(pt.rawValue, h)
+                        val x = indexToX(idx, basePoints.size, w)
+                        val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
                         if (idx == 0) basePath.moveTo(x, y) else {
-                            val px = indexToX(idx - 1, w)
-                            val py = rawToY(basePoints[idx - 1].rawValue, h)
+                            val px = indexToX(idx - 1, basePoints.size, w)
+                            val py = rawToY(basePoints[idx - 1].rawValue, minRaw, maxRaw, h)
                             val midX = (px + x) / 2f
                             basePath.cubicTo(midX, py, midX, y, x, y)
                         }
@@ -351,21 +373,21 @@ fun DspCurveCanvas(
                     )
                 }
 
-                // Active smooth curve + soft gradient fill to 0 dB
-                if (workingPoints.size >= 2) {
+                // Active smooth curve + soft vertical gradient fill
+                if (count >= 2) {
                     val linePath = Path()
                     val fillPath = Path()
-                    val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), h)
+                    val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
                     workingPoints.forEachIndexed { idx, pt ->
-                        val x = indexToX(idx, w)
-                        val y = rawToY(pt.rawValue, h)
+                        val x = indexToX(idx, count, w)
+                        val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
                         if (idx == 0) {
                             linePath.moveTo(x, y)
                             fillPath.moveTo(x, zeroY)
                             fillPath.lineTo(x, y)
                         } else {
-                            val px = indexToX(idx - 1, w)
-                            val py = rawToY(workingPoints[idx - 1].rawValue, h)
+                            val px = indexToX(idx - 1, count, w)
+                            val py = rawToY(workingPoints[idx - 1].rawValue, minRaw, maxRaw, h)
                             val midX = (px + x) / 2f
                             linePath.cubicTo(midX, py, midX, y, x, y)
                             fillPath.cubicTo(midX, py, midX, y, x, y)
@@ -388,31 +410,31 @@ fun DspCurveCanvas(
                     )
                 }
 
-                // Band handles (hollow expressive ring on selected/modified nodes)
+                // Band nodes
                 workingPoints.forEachIndexed { idx, pt ->
-                    val x = indexToX(idx, w)
-                    val y = rawToY(pt.rawValue, h)
+                    val x = indexToX(idx, count, w)
+                    val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
                     val isSelected = idx == safeIndex
                     val modified = basePoints.getOrNull(idx)?.rawValue != pt.rawValue
                     when {
                         isSelected -> {
-                            drawCircle(color = accentColor.copy(alpha = 0.25f), radius = 18f, center = Offset(x, y))
-                            drawCircle(color = surfaceColor, radius = 10f, center = Offset(x, y))
-                            drawCircle(color = accentColor, radius = 10f, center = Offset(x, y), style = Stroke(width = 4f))
+                            drawCircle(color = accentColor.copy(alpha = 0.25f), radius = 19f, center = Offset(x, y))
+                            drawCircle(color = surfaceColor, radius = 10.5f, center = Offset(x, y))
+                            drawCircle(color = accentColor, radius = 10.5f, center = Offset(x, y), style = Stroke(width = 4f))
                         }
                         modified -> {
                             drawCircle(color = surfaceColor, radius = 7.5f, center = Offset(x, y))
                             drawCircle(color = accentColor, radius = 7.5f, center = Offset(x, y), style = Stroke(width = 3f))
                         }
                         else -> {
-                            drawCircle(color = accentColor.copy(alpha = 0.78f), radius = 5f, center = Offset(x, y))
+                            drawCircle(color = accentColor.copy(alpha = 0.78f), radius = 5.5f, center = Offset(x, y))
                         }
                     }
                 }
             }
         }
 
-        // Aligned frequency axis labels evenly spaced directly beneath key bands
+        // Aligned frequency axis labels
         val labelIndices = remember(workingPoints.size) {
             if (workingPoints.size >= 5) {
                 listOf(
@@ -441,7 +463,7 @@ fun DspCurveCanvas(
             }
         }
 
-        // Selected band expressive readout
+        // Selected band readout
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -463,7 +485,6 @@ fun DspCurveCanvas(
             )
         }
 
-        // Precision horizontal slider + -0.5/+0.5 dB & Reset band
         Slider(
             value = selectedPoint.rawValue.coerceIn(minRaw, maxRaw).toFloat(),
             onValueChange = { raw ->
@@ -516,7 +537,6 @@ fun DspCurveCanvas(
             }
         }
 
-        // Horizontally scrollable pill band strip at bottom (hxaudio style)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -566,7 +586,7 @@ private fun CircularChartIconButton(
         shape = CircleShape,
         color = container,
         border = BorderStroke(1.dp, border),
-        modifier = Modifier.size(38.dp)
+        modifier = Modifier.size(40.dp)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,

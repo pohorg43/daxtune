@@ -4,11 +4,27 @@
     <string name="status_root_error">Ошибка RootService</string>
 
     <string name="nav_dashboard">Обзор</string>
-    <string name="nav_tuner">Настройка</string>
+    <string name="nav_tuning">Тюнинг</string>
     <string name="nav_presets">Пресеты</string>
-    <string name="nav_inspector">Инспектор</string>
+    <string name="nav_settings">Настройки</string>
 
-    <string name="dashboard_pending_changes">Правок: %1$d • Оверлей: %2$s</string>
+    <string name="dashboard_pending_only">Несохранённых правок: %1$d</string>
+    <string name="action_expand">Подробнее</string>
+    <string name="action_collapse">Скрыть</string>
+    <string name="settings_appearance">Оформление</string>
+    <string name="settings_theme">Тема</string>
+    <string name="theme_system">Системная</string>
+    <string name="theme_dark">Тёмная</string>
+    <string name="theme_light">Светлая</string>
+    <string name="settings_dynamic_color">Динамические цвета (Monet)</string>
+    <string name="settings_dynamic_color_desc">Палитра из обоев системы на Android 12+.</string>
+    <string name="settings_behavior">Звук и поведение</string>
+    <string name="settings_live_default_desc">Применять правки DSP мгновенно через AudioEffect DAP.</string>
+    <string name="settings_auto_route">Автовыбор аудио-роута</string>
+    <string name="settings_auto_route_desc">Автоматически переключать цель тюнинга при подключении наушников или Bluetooth.</string>
+    <string name="settings_safety">Безопасность и оверлей</string>
+    <string name="settings_about">О приложении</string>
+    <string name="settings_about_desc">Лёгкий open-source анализатор, live-тюнер и системлесс-редактор конфигураций Dolby DAX3.</string>
     <string name="overlay_active">Активен</string>
     <string name="overlay_inactive">Не установлен</string>
 
