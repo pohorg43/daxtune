@@ -45,6 +45,7 @@ import com.daxtune.core.model.DaxScale
 import com.daxtune.core.model.ParamUnit
 import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.charts.ComplexEqResponseCanvas
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
 import com.daxtune.ui.components.DolbyRouteAndProfileSelector
@@ -155,22 +156,22 @@ fun TunerScreen(controller: DaxTuneController) {
                     }
                 }
 
-                // Complex Equalizer (Expert only)
-                if (controller.expertModeUnlocked && selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
+                // Complex Equalizer (Live ceon toggle + QMF 77-bin L/R magnitude response viewer)
+                if (selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
+                    val ceqEnabled = selectedTuning.getBool("complex-equalizer-enable")
+                    val leftRaw = selectedTuning.getIntList("complex-equalizer-tuning-left")
+                    val rightRaw = selectedTuning.getIntList("complex-equalizer-tuning-right")
                     ExpressiveTunerCard {
                         BoolParamRow(
-                            label = "Complex Equalizer (FIR)",
-                            checked = selectedTuning.getBool("complex-equalizer-enable"),
+                            label = "Complex Equalizer",
+                            checked = ceqEnabled,
                             onChecked = { controller.updateTuningParam(selectedTuning.name, "complex-equalizer-enable", it.toString()) }
                         )
-                        val leftTaps = selectedTuning.getIntList("complex-equalizer-tuning-left").size
-                        val rightTaps = selectedTuning.getIntList("complex-equalizer-tuning-right").size
-                        if (leftTaps > 0 || rightTaps > 0) {
-                            Text(
-                                text = "Complex EQ taps: L=$leftTaps, R=$rightTaps",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontFamily = FontFamily.Monospace,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (leftRaw.size >= 3 || rightRaw.size >= 3) {
+                            ComplexEqResponseCanvas(
+                                leftRaw = leftRaw,
+                                rightRaw = rightRaw,
+                                enabled = ceqEnabled
                             )
                         }
                     }

@@ -47,6 +47,7 @@ object ParameterRegistry {
     val FOURCC_VBON = DaxScale.fourccLe("vbon")
     val FOURCC_VBM = DaxScale.fourccLe("vbm")
     val FOURCC_DOM = DaxScale.fourccLe("dom")
+    val FOURCC_CEON = DaxScale.fourccLe("ceon")
 
     val specs: List<ParameterSpec> = listOf(
         // === EQUALIZER ===
@@ -101,11 +102,11 @@ object ParameterRegistry {
         ),
         ParameterSpec(
             xmlTag = "complex-equalizer-enable",
-            fourcc = 0, // XML-managed via ComplexEqualizerTranslator
+            fourcc = FOURCC_CEON,
             scope = ParamScope.TUNING,
             category = ParamCategory.EQUALIZER,
             unit = ParamUnit.BOOLEAN,
-            safetyTier = SafetyTier.EXPERT_HARDWARE_RISK,
+            safetyTier = SafetyTier.STANDARD,
             hardMin = 0, hardMax = 1
         ),
 
