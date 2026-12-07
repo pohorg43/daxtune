@@ -67,7 +67,7 @@
     <string name="action_edit">Изменить</string>
     <string name="action_delete">Удалить</string>
     <string name="action_cancel">Отмена</string>
-    <string name="action_copy_json">Копировать JSON</string>
+    <string name="action_copy_json">Копировать</string>
     <string name="action_export">Экспорт</string>
     <string name="action_remove_overlay">Удалить модуль</string>
 

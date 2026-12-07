@@ -22,13 +22,18 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +45,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.SemanticPatch
@@ -140,60 +147,31 @@ fun PresetsScreen(controller: DaxTuneController) {
     }
 
     if (showImportDialog) {
-        AlertDialog(
-            onDismissRequest = { showImportDialog = false },
-            shape = RoundedCornerShape(28.dp),
-            title = { Text(stringResource(R.string.preset_import_title), fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FilledTonalButton(
-                        onClick = {
-                            showImportDialog = false
-                            openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
-                        },
-                        shape = RoundedCornerShape(50),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(stringResource(R.string.preset_import_from_file), fontWeight = FontWeight.SemiBold)
-                    }
-                    HorizontalDivider()
-                    @Suppress("DEPRECATION")
-                    OutlinedTextField(
-                        value = importJsonInput,
-                        onValueChange = { importJsonInput = it },
-                        label = { Text(stringResource(R.string.preset_paste_json_hint)) },
-                        shape = RoundedCornerShape(16.dp),
-                        maxLines = 7,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+        PresetImportSheet(
+            jsonInput = importJsonInput,
+            onJsonChange = { importJsonInput = it },
+            onDismiss = { showImportDialog = false },
+            onPickFile = {
+                showImportDialog = false
+                openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
+            },
+            onConfirmJson = {
+                val parsed = controller.parsePresetJson(importJsonInput)
+                importJsonInput = ""
+                showImportDialog = false
+                if (parsed != null) {
+                    importPreview = parsed
+                } else {
+                    controller.showStatus(invalidJsonMsg)
                 }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val parsed = controller.parsePresetJson(importJsonInput)
-                        importJsonInput = ""
-                        showImportDialog = false
-                        if (parsed != null) {
-                            importPreview = parsed
-                        } else {
-                            controller.showStatus(invalidJsonMsg)
-                        }
-                    },
-                    enabled = importJsonInput.isNotBlank(),
-                    shape = RoundedCornerShape(50)
-                ) { Text(stringResource(R.string.action_import)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { showImportDialog = false }) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
 
-    // Export Card Dialog (shows device & DAX compatibility info + Copy JSON / Save File)
+    // Export Bottom Sheet (clean spacious layout + Predictive Back)
     val toExport = exportCandidate
     if (toExport != null) {
-        PresetExportDialog(
+        PresetExportSheet(
             patch = toExport,
             currentDevice = currentDevice,
             currentDax = currentDax,
@@ -211,10 +189,10 @@ fun PresetsScreen(controller: DaxTuneController) {
         )
     }
 
-    // Import Compatibility Preview Card Dialog (checks hidden schema version + Device & DAX match!)
+    // Import Compatibility Preview Sheet (checks hidden schema version + Device & DAX match)
     val toImport = importPreview
     if (toImport != null) {
-        PresetImportCompatDialog(
+        PresetImportCompatSheet(
             patch = toImport,
             currentDevice = currentDevice,
             currentDax = currentDax,
@@ -377,8 +355,67 @@ fun PresetsScreen(controller: DaxTuneController) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PresetExportDialog(
+private fun PresetImportSheet(
+    jsonInput: String,
+    onJsonChange: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onPickFile: () -> Unit,
+    onConfirmJson: () -> Unit
+) {
+    val sheetState = rememberBottomSheetState(
+        SheetValue.Hidden,
+        setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = stringResource(R.string.preset_import_title),
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            FilledTonalButton(
+                onClick = onPickFile,
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text(stringResource(R.string.preset_import_from_file), fontWeight = FontWeight.SemiBold)
+            }
+            @Suppress("DEPRECATION")
+            OutlinedTextField(
+                value = jsonInput,
+                onValueChange = onJsonChange,
+                label = { Text(stringResource(R.string.preset_paste_json_hint)) },
+                shape = RoundedCornerShape(20.dp),
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Button(
+                onClick = onConfirmJson,
+                enabled = jsonInput.isNotBlank(),
+                shape = RoundedCornerShape(50),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                Text(stringResource(R.string.action_import), fontWeight = FontWeight.SemiBold)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+private fun PresetExportSheet(
     patch: SemanticPatch,
     currentDevice: String,
     currentDax: String,
@@ -386,44 +423,67 @@ private fun PresetExportDialog(
     onCopyJson: () -> Unit,
     onSaveFile: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        title = { Text(stringResource(R.string.preset_export_title), fontWeight = FontWeight.Bold) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                PresetCompatibilitySummaryCard(
-                    patch = patch,
-                    currentDevice = currentDevice,
-                    currentDax = currentDax
-                )
-                ExpressiveActionButtonGroup(
-                    items = listOf(
-                        ExpressiveActionItem(
-                            label = stringResource(R.string.action_copy_json),
-                            style = ExpressiveButtonStyle.TONAL,
-                            onClick = onCopyJson
-                        ),
-                        ExpressiveActionItem(
-                            label = stringResource(R.string.preset_save_file),
-                            style = ExpressiveButtonStyle.FILLED,
-                            onClick = onSaveFile
-                        )
-                    ),
-                    height = 42.dp,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
-                )
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
-        }
+    val sheetState = rememberBottomSheetState(
+        SheetValue.Hidden,
+        setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = stringResource(R.string.preset_export_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold
+                )
+                if (patch.name.isNotBlank() && !patch.name.equals("Diff", ignoreCase = true)) {
+                    Text(
+                        text = patch.name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            PresetCompatibilitySummaryCard(
+                patch = patch,
+                currentDevice = currentDevice,
+                currentDax = currentDax,
+                showPositiveMatchBanner = false
+            )
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.action_copy_json),
+                        style = ExpressiveButtonStyle.TONAL,
+                        onClick = onCopyJson
+                    ),
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.preset_save_file),
+                        style = ExpressiveButtonStyle.FILLED,
+                        onClick = onSaveFile
+                    )
+                ),
+                height = 48.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+    }
 }
 
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun PresetImportCompatDialog(
+private fun PresetImportCompatSheet(
     patch: SemanticPatch,
     currentDevice: String,
     currentDax: String,
@@ -431,37 +491,62 @@ private fun PresetImportCompatDialog(
     onConfirmImport: () -> Unit
 ) {
     val compatible = patch.isSchemaCompatible()
-    AlertDialog(
+    val sheetState = rememberBottomSheetState(
+        SheetValue.Hidden,
+        setOf(SheetValue.Hidden, SheetValue.Expanded)
+    )
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        title = { Text(patch.name, fontWeight = FontWeight.Bold) },
-        text = {
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = patch.name.ifBlank { stringResource(R.string.preset_import_title) },
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             PresetCompatibilitySummaryCard(
                 patch = patch,
                 currentDevice = currentDevice,
-                currentDax = currentDax
+                currentDax = currentDax,
+                showPositiveMatchBanner = true
             )
-        },
-        confirmButton = {
-            Button(
-                onClick = onConfirmImport,
-                enabled = compatible,
-                shape = RoundedCornerShape(50)
-            ) {
-                Text(stringResource(R.string.action_apply))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.action_cancel)) }
+            ExpressiveActionButtonGroup(
+                items = listOf(
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.action_cancel),
+                        style = ExpressiveButtonStyle.OUTLINED,
+                        onClick = onDismiss
+                    ),
+                    ExpressiveActionItem(
+                        label = stringResource(R.string.action_apply),
+                        style = ExpressiveButtonStyle.FILLED,
+                        enabled = compatible,
+                        onClick = onConfirmImport
+                    )
+                ),
+                height = 48.dp,
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+            )
         }
-    )
+    }
 }
 
 @Composable
 private fun PresetCompatibilitySummaryCard(
     patch: SemanticPatch,
     currentDevice: String,
-    currentDax: String
+    currentDax: String,
+    showPositiveMatchBanner: Boolean
 ) {
     val schemaOk = patch.isSchemaCompatible()
     val deviceKnown = patch.deviceModel.isNotBlank() && currentDevice.isNotBlank()
@@ -471,22 +556,24 @@ private fun PresetCompatibilitySummaryCard(
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
-            shape = RoundedCornerShape(20.dp),
+            shape = RoundedCornerShape(22.dp),
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 CompatInfoRow(
                     label = stringResource(R.string.preset_meta_params),
                     value = patch.entries.size.toString(),
                     highlightMismatch = false
                 )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
                 CompatInfoRow(
                     label = stringResource(R.string.preset_meta_device),
                     value = patch.deviceModel.ifBlank { currentDevice.ifBlank { "—" } },
                     highlightMismatch = !deviceMatch
                 )
-                CompatInfoRow(
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                CompatInfoStackedRow(
                     label = stringResource(R.string.preset_meta_dax),
                     value = patch.daxVersion.ifBlank { currentDax.ifBlank { "—" } },
                     highlightMismatch = !daxMatch
@@ -505,7 +592,7 @@ private fun PresetCompatibilitySummaryCard(
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(12.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
         } else if (!deviceMatch || !daxMatch) {
@@ -523,10 +610,10 @@ private fun PresetCompatibilitySummaryCard(
                     text = stringResource(warningRes),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onTertiaryContainer,
-                    modifier = Modifier.padding(12.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
-        } else {
+        } else if (showPositiveMatchBanner) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = MaterialTheme.colorScheme.primaryContainer,
@@ -537,7 +624,7 @@ private fun PresetCompatibilitySummaryCard(
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                 )
             }
         }
@@ -558,11 +645,40 @@ private fun CompatInfoRow(
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodyMedium,
+            fontFamily = FontFamily.Monospace,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            color = if (highlightMismatch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@Composable
+private fun CompatInfoStackedRow(
+    label: String,
+    value: String,
+    highlightMismatch: Boolean
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.bodyMedium,
             fontFamily = FontFamily.Monospace,
             fontWeight = FontWeight.SemiBold,
             color = if (highlightMismatch) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
