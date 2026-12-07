@@ -219,10 +219,12 @@
 Все поля — `int32_t` little-endian:
 ```c
 struct DapEffectParamPacket {
-    int32_t commitFlag;        // 1 = вызвать commit() сразу после разбора
+    int32_t commitDevice;      // audio_devices_t passed to EndpointParamCache::commit()!
+                               // 0x40000000 (AUDIO_DEVICE_OUT_DEFAULT) commits default cache AND
+                               // falls through to commit mCurrentDevice automatically (0x138fc4)!
     int32_t numParams;         // количество записей
     struct Entry {
-        int32_t audioDevice;   // audio_devices_t (0x2=SPEAKER, 0x4/0x8=WIRED, 0x80=BT_A2DP, 0x4000=USB)
+        int32_t audioDevice;   // audio_devices_t (0x40000000=DEFAULT, 0x2=SPEAKER, 0x4/0x8=WIRED, 0x80=BT_A2DP, 0x4000000=USB, 0x20000000=BLE)
         int32_t fourccId;      // Little-endian FourCC из таблицы 4.1 (напр. 0x73626567 = 'gebs')
         int32_t valueCount;    // число int32 значений
         int32_t values[valueCount];
@@ -230,7 +232,7 @@ struct DapEffectParamPacket {
 };
 ```
 **Ключевое архитектурное преимущество:**
-- Открытие `AudioEffect(TYPE=46d279d9-9be7-453d-9d7c-ef937f675587, UUID=9d4921da-8225-4f29-aefa-39537a04bcaa, priority=10, audioSession=0)` из root-процесса (`RootService`, приоритет `> 1`, чтобы получить `Ctrl` поверх `com.oplus.audio.effectcenter` с `Priority: 1`) позволяет вызывать `setParameter(intToBytes(0), packet)` **на чистом Kotlin/Java без C++/NDK** и без зависимости от OEM-имени HIDL-сервиса (`dmssp@2.0` vs `dms@2.0` vs AIDL)!
+- Эфемерное открытие `AudioEffect(TYPE=46d279d9-9be7-453d-9d7c-ef937f675587, UUID=9d4921da-8225-4f29-aefa-39537a04bcaa, priority=10, audioSession=0)` из `RootService` с **немедленным `release()` сразу после `setParameter()`** позволяет менять все 84 DSP-параметра на лету на чистом Kotlin/Java без C++/NDK, **не отбирая постоянный `Ctrl=yes`** у системного `com.oplus.audio.effectcenter` (`Priority=1`)!
 
 ### 5.2. Путь Б (Прямой HIDL `IDms` + Hot-Reload `dax-extra.xml`)
 

@@ -90,6 +90,15 @@ fun DashboardScreen(controller: DaxTuneController) {
                         fontFamily = FontFamily.Monospace,
                         color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
                     )
+                    val activeProfName = controller.workingDocument?.profiles
+                        ?.firstOrNull { it.id == controller.selectedProfileId }?.name
+                        ?: "#${controller.selectedProfileId}"
+                    Text(
+                        text = "${controller.detectedRouteLabel} • $activeProfName",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                    )
                     Text(
                         text = stringResource(
                             R.string.dashboard_pending_changes,

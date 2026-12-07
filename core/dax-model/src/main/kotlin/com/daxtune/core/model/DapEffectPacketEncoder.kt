@@ -9,14 +9,17 @@ import java.nio.ByteOrder
  */
 object DapEffectPacketEncoder {
 
-    // Standard Android audio_devices_t bitmasks
+    // Standard Android audio_devices_t bitmasks (verified in EndpointParamCache::commit @ 0x138fc4)
+    const val AUDIO_DEVICE_OUT_DEFAULT = 0x40000000
     const val AUDIO_DEVICE_OUT_EARPIECE = 0x1
     const val AUDIO_DEVICE_OUT_SPEAKER = 0x2
     const val AUDIO_DEVICE_OUT_WIRED_HEADSET = 0x4
     const val AUDIO_DEVICE_OUT_WIRED_HEADPHONE = 0x8
     const val AUDIO_DEVICE_OUT_BLUETOOTH_A2DP = 0x80
-    const val AUDIO_DEVICE_OUT_USB_HEADSET = 0x4000000
+    const val AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_HEADPHONES = 0x100
     const val AUDIO_DEVICE_OUT_USB_DEVICE = 0x4000
+    const val AUDIO_DEVICE_OUT_USB_HEADSET = 0x4000000
+    const val AUDIO_DEVICE_OUT_BLE_HEADSET = 0x20000000
 
     data class ParamCommand(
         val audioDevice: Int,
@@ -41,12 +44,19 @@ object DapEffectPacketEncoder {
 
     /**
      * Wire layout (all little-endian int32):
-     *   [commitFlag, numParams, (audioDevice, fourccId, valueCount, values[0..valueCount-1])...]
+     *   [commitDevice, numParams, (audioDevice, fourccId, valueCount, values[0..valueCount-1])...]
+     *
+     * Verified in libswdap_sp.so EndpointParamCache::commit(audio_devices_t, bool) @ 0x138fc4:
+     * Passing AUDIO_DEVICE_OUT_DEFAULT (0x40000000) commits both default-cache entries AND
+     * falls through to commit mCurrentDevice automatically for any active route!
      */
-    fun encodePacket(commands: List<ParamCommand>, commit: Boolean = true): ByteArray {
+    fun encodePacket(
+        commands: List<ParamCommand>,
+        commitDevice: Int = AUDIO_DEVICE_OUT_DEFAULT
+    ): ByteArray {
         val totalInts = 2 + commands.sumOf { 3 + it.values.size }
         val buf = ByteBuffer.allocate(totalInts * 4).order(ByteOrder.LITTLE_ENDIAN)
-        buf.putInt(if (commit) 1 else 0)
+        buf.putInt(commitDevice)
         buf.putInt(commands.size)
         for (cmd in commands) {
             buf.putInt(cmd.audioDevice)
@@ -118,15 +128,31 @@ object DapEffectPacketEncoder {
         ParamCommand(audioDevice, fourccId, intArrayOf(value))
 
     fun endpointTypeToAudioDevices(endpointType: String): List<Int> = when (endpointType.lowercase()) {
-        "speaker", "internal_speaker" -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
+        "speaker", "internal_speaker" -> listOf(
+            AUDIO_DEVICE_OUT_DEFAULT,
+            AUDIO_DEVICE_OUT_SPEAKER
+        )
         "headphone" -> listOf(
+            AUDIO_DEVICE_OUT_DEFAULT,
             AUDIO_DEVICE_OUT_WIRED_HEADPHONE,
             AUDIO_DEVICE_OUT_WIRED_HEADSET,
             AUDIO_DEVICE_OUT_BLUETOOTH_A2DP,
-            AUDIO_DEVICE_OUT_USB_HEADSET
+            AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_HEADPHONES,
+            AUDIO_DEVICE_OUT_USB_HEADSET,
+            AUDIO_DEVICE_OUT_USB_DEVICE,
+            AUDIO_DEVICE_OUT_BLE_HEADSET
         )
-        "bluetooth" -> listOf(AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)
-        "usb" -> listOf(AUDIO_DEVICE_OUT_USB_HEADSET, AUDIO_DEVICE_OUT_USB_DEVICE)
-        else -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
+        "bluetooth" -> listOf(
+            AUDIO_DEVICE_OUT_DEFAULT,
+            AUDIO_DEVICE_OUT_BLUETOOTH_A2DP,
+            AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_HEADPHONES,
+            AUDIO_DEVICE_OUT_BLE_HEADSET
+        )
+        "usb" -> listOf(
+            AUDIO_DEVICE_OUT_DEFAULT,
+            AUDIO_DEVICE_OUT_USB_HEADSET,
+            AUDIO_DEVICE_OUT_USB_DEVICE
+        )
+        else -> listOf(AUDIO_DEVICE_OUT_DEFAULT, AUDIO_DEVICE_OUT_SPEAKER)
     }
 }

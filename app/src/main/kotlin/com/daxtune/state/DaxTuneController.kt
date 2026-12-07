@@ -1,6 +1,12 @@
 package com.daxtune.state
 
 import android.content.Context
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -19,9 +25,11 @@ import java.io.File
 class DaxTuneController(context: Context) {
 
     private val appContext = context.applicationContext
+    private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val rootClient = DaxRootClient(appContext)
     private val xmlAdapter = LosslessDax3XmlAdapter()
     private val presetsDir = File(appContext.filesDir, "presets").apply { mkdirs() }
+    private var userManuallySelectedRoute = false
 
     var isLoading by mutableStateOf(true)
         private set
@@ -48,6 +56,10 @@ class DaxTuneController(context: Context) {
     var selectedProfileId by mutableStateOf(2)
     var selectedEndpoint by mutableStateOf("speaker")
     var selectedTuningName by mutableStateOf("")
+    var detectedRouteLabel by mutableStateOf("Speaker")
+        private set
+    var detectedAudioDeviceMask by mutableStateOf(DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER)
+        private set
 
     var livePreviewEnabled by mutableStateOf(true)
     var expertModeUnlocked by mutableStateOf(false)
@@ -70,8 +82,80 @@ class DaxTuneController(context: Context) {
             return SemanticPatch.diff(base, work, name = "DaxTune Diff", baseSha256 = baseSha)
         }
 
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            detectActiveAudioRoute(autoSelect = !userManuallySelectedRoute)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            detectActiveAudioRoute(autoSelect = !userManuallySelectedRoute)
+        }
+    }
+
     init {
         reloadSavedPresets()
+        detectActiveAudioRoute(autoSelect = true)
+        audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
+    }
+
+    fun detectActiveAudioRoute(autoSelect: Boolean) {
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        var routeLabel = "Speaker"
+        var endpoint = "speaker"
+        var mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER
+        var preferredPort = "internal_speaker"
+
+        val hasBle = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            outputs.any { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET || it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER }
+        val hasBtA2dp = outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP }
+        val hasUsb = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+        }
+        val hasWired = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+        }
+
+        when {
+            hasBle -> {
+                routeLabel = "Bluetooth LE Audio"
+                endpoint = "headphone"
+                mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_BLE_HEADSET
+                preferredPort = "bluetooth"
+            }
+            hasBtA2dp -> {
+                routeLabel = "Bluetooth A2DP"
+                endpoint = "headphone"
+                mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_BLUETOOTH_A2DP
+                preferredPort = "bluetooth"
+            }
+            hasUsb -> {
+                routeLabel = "USB Audio"
+                endpoint = "headphone"
+                mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_USB_HEADSET
+                preferredPort = "usb"
+            }
+            hasWired -> {
+                routeLabel = "Wired Headphones"
+                endpoint = "headphone"
+                mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_WIRED_HEADPHONE
+                preferredPort = "headphone"
+            }
+        }
+
+        detectedRouteLabel = routeLabel
+        detectedAudioDeviceMask = mask
+        if (autoSelect) {
+            selectedEndpoint = endpoint
+            val doc = workingDocument
+            if (doc != null) {
+                val match = doc.tunings.firstOrNull { t ->
+                    t.deviceRefs.any { it.endpointPort.equals(preferredPort, ignoreCase = true) }
+                } ?: doc.tunings.firstOrNull { it.endpointType == endpoint }
+                if (match != null) {
+                    selectedTuningName = match.name
+                }
+            }
+        }
     }
 
     fun refreshAll() {
@@ -99,6 +183,7 @@ class DaxTuneController(context: Context) {
                         if (environment.activeProfileId >= 0) {
                             selectedProfileId = environment.activeProfileId
                         }
+                        detectActiveAudioRoute(autoSelect = !userManuallySelectedRoute)
                     }
                 }
             }
@@ -136,6 +221,7 @@ class DaxTuneController(context: Context) {
     }
 
     fun selectEndpointAndTuning(endpoint: String) {
+        userManuallySelectedRoute = true
         selectedEndpoint = endpoint
         val doc = workingDocument ?: return
         val match = doc.tunings.firstOrNull { it.endpointType == endpoint }
@@ -401,6 +487,7 @@ class DaxTuneController(context: Context) {
     }
 
     fun release() {
+        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
         rootClient.release()
     }
 }

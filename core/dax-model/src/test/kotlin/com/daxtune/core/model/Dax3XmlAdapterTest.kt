@@ -120,10 +120,10 @@ class Dax3XmlAdapterTest {
             DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER,
             listOf(RegulatorBand(47, -525, -333, true))
         )
-        val packet = DapEffectPacketEncoder.encodePacket(listOf(gebsCmd, arbsCmd), commit = true)
+        val packet = DapEffectPacketEncoder.encodePacket(listOf(gebsCmd, arbsCmd))
         val bb = ByteBuffer.wrap(packet).order(ByteOrder.LITTLE_ENDIAN)
 
-        assertEquals(1, bb.int) // commitFlag
+        assertEquals(DapEffectPacketEncoder.AUDIO_DEVICE_OUT_DEFAULT, bb.int) // commitDevice = 0x40000000
         assertEquals(2, bb.int) // numParams
 
         // Entry 1: gebs
