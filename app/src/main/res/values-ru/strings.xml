@@ -189,13 +189,14 @@
     <string name="ceq_dsp_phase_title">Фаза и предусиление</string>
     <string name="ceq_phase_linear">Линейная (0°)</string>
     <string name="ceq_phase_minimum">Минимальная фаза</string>
-    <string name="ceq_base_flat">С нуля (0 dB)</string>
+    <string name="ceq_base_flat">Заменять OEM</string>
     <string name="ceq_base_oem">Поверх OEM</string>
     <string name="ceq_preamp">Предусиление</string>
     <string name="ceq_auto">Авто</string>
     <string name="ceq_delay_lr">Задержка L/R</string>
-    <string name="ceq_reset_flat">Плоско 0 dB</string>
-    <string name="ceq_reset_oem">Заводская OEM</string>
+    <string name="ceq_reset_filters">Сбросить фильтры</string>
+    <string name="ceq_restore_stock">Вернуть сток</string>
+    <string name="ceq_reset_all">Сбросить всё</string>
     <string name="ceq_autoeq_title">Импорт / экспорт AutoEQ</string>
     <string name="ceq_autoeq_found">Найдено фильтров: %1$d</string>
 </resources>

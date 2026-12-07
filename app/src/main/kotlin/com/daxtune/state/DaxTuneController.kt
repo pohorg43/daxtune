@@ -541,19 +541,33 @@ class DaxTuneController(context: Context) {
         workingDocument = doc.copy(tunings = updatedTunings)
 
         if (livePreviewEnabled && sendLiveNow) {
-            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val isEnabled = tuning.getBool("complex-equalizer-enable")
-            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
-            val cmds = buildList {
-                for (dev in devices) {
-                    add(DapEffectPacketEncoder.encodeComplexEqTuning(dev, compiled.leftRaw, compiled.rightRaw))
-                    if (isEnabled || autoEnable) {
-                        add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_CEON, 1))
-                    }
+            sendComplexEqLiveFast(tuningName, compiled.leftRaw, compiled.rightRaw, forceEnable = autoEnable)
+        }
+    }
+
+    /**
+     * Zero-overhead live DSP update during 120 Hz drag/draw gestures:
+     * skips workingDocument cloning, CSV formatting, and disk I/O; only pushes `ceqt` (+ `ceon`) to AudioEffect.
+     */
+    fun sendComplexEqLiveFast(
+        tuningName: String,
+        leftRaw: List<Int>,
+        rightRaw: List<Int>,
+        forceEnable: Boolean = false
+    ) {
+        if (!livePreviewEnabled) return
+        val tuning = workingDocument?.tunings?.firstOrNull { it.name == tuningName } ?: return
+        val isEnabled = tuning.getBool("complex-equalizer-enable")
+        val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+        val cmds = buildList {
+            for (dev in devices) {
+                add(DapEffectPacketEncoder.encodeComplexEqTuning(dev, leftRaw, rightRaw))
+                if (isEnabled || forceEnable) {
+                    add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_CEON, 1))
                 }
             }
-            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
+        sendLive(DapEffectPacketEncoder.encodePacket(cmds))
     }
 
     fun resetComplexEqToFlat(tuningName: String) {

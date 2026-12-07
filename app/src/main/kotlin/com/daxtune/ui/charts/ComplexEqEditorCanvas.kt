@@ -137,13 +137,29 @@ fun ComplexEqEditorCanvas(
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val surfaceContainerHigh = MaterialTheme.colorScheme.surfaceContainerHigh
 
-    val padLeftPx = with(density) { 28.dp.toPx() }
-    val padRightPx = with(density) { 10.dp.toPx() }
+    val padLeftPx = 0f
+    val padRightPx = 0f
     val padTopPx = with(density) { 14.dp.toPx() }
-    val padBottomPx = with(density) { 22.dp.toPx() }
+    val padBottomPx = with(density) { 20.dp.toPx() }
     val nodeHitRadiusPx = with(density) { 28.dp.toPx() }
     val labelTextPx = with(density) { 9.5.sp.toPx() }
     val nodeTextPx = with(density) { 10.sp.toPx() }
+
+    val gridDash = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f)) }
+    val oemDash = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 6f)) }
+    val phaseDash = remember { PathEffect.dashPathEffect(floatArrayOf(4f, 5f)) }
+    val freqTicks = remember {
+        listOf(
+            50f to "50",
+            100f to "100",
+            200f to "200",
+            500f to "500",
+            1000f to "1k",
+            2000f to "2k",
+            5000f to "5k",
+            10000f to "10k"
+        )
+    }
 
     val labelPaint = remember(onSurface, labelTextPx) {
         Paint().apply {
@@ -261,7 +277,6 @@ fun ComplexEqEditorCanvas(
                                     haptics.tick()
                                     var lastFreq = hitFilter.freqHz
                                     var lastGain = hitFilter.gainDb
-                                    var lastEmitMs = 0L
 
                                     while (true) {
                                         val ev = awaitPointerEvent()
@@ -282,11 +297,7 @@ fun ComplexEqEditorCanvas(
                                         }
                                         if (ch.position != ch.previousPosition) {
                                             ch.consume()
-                                            val now = System.currentTimeMillis()
-                                            if (now - lastEmitMs >= 28L) {
-                                                lastEmitMs = now
-                                                currentOnDragFilter(dragId, lastFreq, lastGain, false)
-                                            }
+                                            currentOnDragFilter(dragId, lastFreq, lastGain, false)
                                         }
                                     }
                                     touchHudText = null
@@ -324,6 +335,12 @@ fun ComplexEqEditorCanvas(
                                             idxs.add(i)
                                             dbs.add(db)
                                         }
+                                    }
+                                    if (minXf <= binXFracs[0]) {
+                                        // Left edge (20..46.875 Hz) maps to DC/sub-bass bins 0 and 1
+                                        val dEdge = ((d1) * 10f).roundToInt() / 10f
+                                        if (!idxs.contains(0)) { idxs.add(0); dbs.add(dEdge) }
+                                        if (!idxs.contains(1)) { idxs.add(1); dbs.add(dEdge) }
                                     }
                                     if (idxs.isEmpty()) {
                                         val nearest = xFracToNearestBin(f1)
@@ -382,10 +399,10 @@ fun ComplexEqEditorCanvas(
                     val isZero = abs(db) < 0.01f
                     drawLine(
                         color = if (isZero) zeroColor else gridColor,
-                        start = Offset(padLeftPx, y),
-                        end = Offset(padLeftPx + plotW, y),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
                         strokeWidth = if (isZero) 1.5.dp.toPx() else 0.8.dp.toPx(),
-                        pathEffect = if (isZero) null else PathEffect.dashPathEffect(floatArrayOf(6f, 6f))
+                        pathEffect = if (isZero) null else gridDash
                     )
                     val lbl = when {
                         isZero -> "0"
@@ -394,24 +411,13 @@ fun ComplexEqEditorCanvas(
                     }
                     drawContext.canvas.nativeCanvas.drawText(
                         lbl,
-                        4.dp.toPx(),
-                        y + labelTextPx * 0.35f,
+                        6.dp.toPx(),
+                        y - 3.dp.toPx(),
                         labelPaint
                     )
                 }
 
                 // Vertical log-frequency grid + labels
-                val freqTicks = listOf(
-                    50f to "50",
-                    100f to "100",
-                    200f to "200",
-                    500f to "500",
-                    1000f to "1k",
-                    2000f to "2k",
-                    5000f to "5k",
-                    10000f to "10k",
-                    20000f to "20k"
-                )
                 for ((hz, lbl) in freqTicks) {
                     val x = fracToX(freqToFrac(hz))
                     drawLine(
@@ -422,26 +428,23 @@ fun ComplexEqEditorCanvas(
                     )
                     drawContext.canvas.nativeCanvas.drawText(
                         lbl,
-                        (x - labelPaint.measureText(lbl) * 0.5f).coerceIn(padLeftPx, size.width - padRightPx - 14.dp.toPx()),
+                        (x - labelPaint.measureText(lbl) * 0.5f).coerceIn(4.dp.toPx(), size.width - 20.dp.toPx()),
                         size.height - 5.dp.toPx(),
                         labelPaint
                     )
                 }
 
-                // Helper to draw 77-bin curve (skips duplicate frequency bin 0 if bin 1 overlaps visually)
+                // Helper to draw 77-bin curve edge-to-edge (starts from left edge 20 Hz using DC/sub-bass bin 0)
                 fun build77Path(values: List<Float>, mapY: (Float) -> Float): Path {
                     val path = Path()
-                    var started = false
+                    if (values.isEmpty()) return path
+                    path.moveTo(0f, mapY(values[0]))
                     for (i in values.indices) {
                         val x = fracToX(binXFracs[i])
                         val y = mapY(values[i])
-                        if (!started) {
-                            path.moveTo(x, y)
-                            started = true
-                        } else {
-                            path.lineTo(x, y)
-                        }
+                        path.lineTo(x, y)
                     }
+                    path.lineTo(size.width, mapY(values.last()))
                     return path
                 }
 
@@ -453,7 +456,7 @@ fun ComplexEqEditorCanvas(
                         color = oemColor,
                         style = Stroke(
                             width = 1.4.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 6f)),
+                            pathEffect = oemDash,
                             cap = StrokeCap.Round
                         )
                     )
@@ -493,7 +496,7 @@ fun ComplexEqEditorCanvas(
                         color = phaseColor,
                         style = Stroke(
                             width = 1.3.dp.toPx(),
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 5f)),
+                            pathEffect = phaseDash,
                             cap = StrokeCap.Round
                         )
                     )
@@ -506,7 +509,7 @@ fun ComplexEqEditorCanvas(
                             color = rightColor.copy(alpha = 0.55f * activeAlpha),
                             style = Stroke(
                                 width = 1.2.dp.toPx(),
-                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 5f)),
+                                pathEffect = phaseDash,
                                 cap = StrokeCap.Round
                             )
                         )
@@ -518,8 +521,8 @@ fun ComplexEqEditorCanvas(
                     val pathL = build77Path(leftDb, ::dbToY)
                     val fillL = Path().apply {
                         addPath(pathL)
-                        lineTo(fracToX(binXFracs[leftDb.lastIndex]), zeroY)
-                        lineTo(fracToX(binXFracs[0]), zeroY)
+                        lineTo(size.width, zeroY)
+                        lineTo(0f, zeroY)
                         close()
                     }
                     drawPath(
@@ -563,13 +566,13 @@ fun ComplexEqEditorCanvas(
                 // 6. Draggable numbered filter nodes (Parametric mode)
                 if (mode == ComplexEqEditMode.PARAMETRIC) {
                     filters.forEachIndexed { idx, f ->
-                        val nx = fracToX(freqToFrac(f.freqHz))
+                        val isSel = f.id == selectedFilterId
+                        val radius = (if (isSel) 11.5.dp else 9.dp).toPx()
+                        val nx = fracToX(freqToFrac(f.freqHz)).coerceIn(radius + 2f, size.width - radius - 2f)
                         val ny = dbToY(
                             if (f.type == PeqFilterType.HIGH_PASS || f.type == PeqFilterType.LOW_PASS) 0f
                             else f.gainDb
-                        )
-                        val isSel = f.id == selectedFilterId
-                        val radius = (if (isSel) 11.5.dp else 9.dp).toPx()
+                        ).coerceIn(padTopPx + radius, padTopPx + plotH - radius)
                         val nodeColor = when {
                             !f.enabled -> onSurface.copy(alpha = 0.32f)
                             isSel -> leftColor

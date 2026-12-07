@@ -87,7 +87,13 @@ fun ComplexEqSection(
     val context = LocalContext.current
     val tuningName = selectedTuning.name
 
-    val state = controller.getComplexEqState(tuningName)
+    val storedState = controller.getComplexEqState(tuningName)
+    var state by remember(tuningName) { mutableStateOf(storedState) }
+    var lastLiveIpcMs by remember { mutableStateOf(0L) }
+    LaunchedEffect(storedState) {
+        state = storedState
+    }
+
     val ceqEnabled = selectedTuning.getBool("complex-equalizer-enable")
     val oemLeftRaw = remember(baseTuning) { baseTuning?.getIntList("complex-equalizer-tuning-left").orEmpty() }
     val oemRightRaw = remember(baseTuning) { baseTuning?.getIntList("complex-equalizer-tuning-right").orEmpty() }
@@ -96,7 +102,7 @@ fun ComplexEqSection(
     }
     val oemLeftDb = remember(oemLeftRaw) { ComplexEqEngine.decodeChannel(oemLeftRaw).magnitudesDb }
 
-    // Compile live for graph display (fast ~0.1 ms on 77 bins)
+    // Compile live for 120 FPS graph display (~0.04 ms on 77 bins)
     val compiled = remember(state, oemLeftRaw, oemRightRaw) {
         ComplexEqEngine.compile(state, oemLeftRaw, oemRightRaw)
     }
@@ -112,19 +118,40 @@ fun ComplexEqSection(
         }
     }
 
+    /**
+     * 120 FPS state pipeline:
+     * - While dragging/drawing (`persist = false`): updates local UI state immediately every touch frame
+     *   (zero workingDocument/CSV churn) and throttles only AudioEffect IPC to ~30 Hz.
+     * - On commit (`persist = true`): writes CSV into workingDocument, saves PEQ store, and sends exact final `ceqt`.
+     */
     fun pushState(
         next: ComplexEqTuningState,
         persist: Boolean = true,
         sendLive: Boolean = true,
         autoEnable: Boolean = false
     ) {
-        controller.updateComplexEqState(
-            tuningName = tuningName,
-            newState = next,
-            persistStore = persist,
-            sendLiveNow = sendLive,
-            autoEnable = autoEnable
-        )
+        state = next
+        if (persist) {
+            controller.updateComplexEqState(
+                tuningName = tuningName,
+                newState = next,
+                persistStore = true,
+                sendLiveNow = sendLive,
+                autoEnable = autoEnable
+            )
+        } else if (sendLive) {
+            val now = System.currentTimeMillis()
+            if (now - lastLiveIpcMs >= 33L) {
+                lastLiveIpcMs = now
+                val fastCompiled = ComplexEqEngine.compile(next, oemLeftRaw, oemRightRaw)
+                controller.sendComplexEqLiveFast(
+                    tuningName = tuningName,
+                    leftRaw = fastCompiled.leftRaw,
+                    rightRaw = fastCompiled.rightRaw,
+                    forceEnable = autoEnable
+                )
+            }
+        }
     }
 
     val minDb = remember(compiled) {
@@ -417,7 +444,7 @@ fun ComplexEqSection(
                         pushState(state.copy(filters = updated), persist = false, autoEnable = !ceqEnabled)
                     },
                     onValueChangeFinished = {
-                        pushState(state, persist = true, sendLive = false)
+                        pushState(state, persist = true, sendLive = true, autoEnable = !ceqEnabled)
                     }
                 )
 
@@ -434,7 +461,7 @@ fun ComplexEqSection(
                             pushState(state.copy(filters = updated), persist = false, autoEnable = !ceqEnabled)
                         },
                         onValueChangeFinished = {
-                            pushState(state, persist = true, sendLive = false)
+                            pushState(state, persist = true, sendLive = true, autoEnable = !ceqEnabled)
                         }
                     )
                 }
@@ -455,7 +482,7 @@ fun ComplexEqSection(
                         pushState(state.copy(filters = updated), persist = false, autoEnable = !ceqEnabled)
                     },
                     onValueChangeFinished = {
-                        pushState(state, persist = true, sendLive = false)
+                        pushState(state, persist = true, sendLive = true, autoEnable = !ceqEnabled)
                     }
                 )
             }
@@ -581,7 +608,7 @@ fun ComplexEqSection(
                     pushState(state.copy(preampDb = snapped), persist = false)
                 },
                 valueRange = -18f..12f,
-                onValueChangeFinished = { pushState(state, persist = true, sendLive = false) }
+                onValueChangeFinished = { pushState(state, persist = true, sendLive = true) }
             )
         }
 
@@ -600,34 +627,54 @@ fun ComplexEqSection(
                 val snapped = (v * 20f).roundToInt() / 20f
                 pushState(state.copy(delayRightMs = snapped), persist = false)
             },
-            onValueChangeFinished = { pushState(state, persist = true, sendLive = false) }
+            onValueChangeFinished = { pushState(state, persist = true, sendLive = true) }
         )
 
         HorizontalDivider()
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        if (hasOemCurve) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        haptics.reset()
+                        val cleared = state.copy(
+                            preampDb = 0f,
+                            delayRightMs = 0f,
+                            filters = ComplexEqTuningState.defaultFilters(),
+                            drawLeftDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
+                            drawRightDb = List(ComplexEqEngine.BIN_COUNT) { 0f }
+                        )
+                        pushState(cleared, persist = true, sendLive = true)
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(stringResource(R.string.ceq_reset_filters))
+                }
+                FilledTonalButton(
+                    onClick = {
+                        haptics.reset()
+                        controller.resetComplexEqToOem(tuningName)
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(50)
+                ) {
+                    Text(stringResource(R.string.ceq_restore_stock))
+                }
+            }
+        } else {
             OutlinedButton(
                 onClick = {
-                    haptics.click()
+                    haptics.reset()
                     controller.resetComplexEqToFlat(tuningName)
                 },
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(50)
             ) {
-                Text(stringResource(R.string.ceq_reset_flat))
-            }
-            FilledTonalButton(
-                onClick = {
-                    haptics.click()
-                    controller.resetComplexEqToOem(tuningName)
-                },
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(50)
-            ) {
-                Text(stringResource(R.string.ceq_reset_oem))
+                Text(stringResource(R.string.ceq_reset_all))
             }
         }
     }
