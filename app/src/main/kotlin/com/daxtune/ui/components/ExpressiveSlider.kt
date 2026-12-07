@@ -36,6 +36,7 @@ import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -49,15 +50,15 @@ private sealed interface SliderGestureMode {
 }
 
 /**
- * Material 3 Expressive thick-pill slider with genuine sticky finger-tracking spring physics:
- * - Zero conflict with internal SliderState quantization/feedback loops.
- * - While dragging: thumb tightly tracks finger motion via a fast silky spring (`stiffness=2000f`),
- *   with subtle magnetic pull toward discrete detents (and 0.0 center on bipolar EQ sliders)
- *   and tactile ticks on step crossings.
- * - At track edges: volume-preserving rubber-band stretch when pulling past min/max, rebounding
- *   with bouncy spring on release.
- * - On release / tap / external edits (-0.5/+0.5 dB, Reset): expressive spring settle with gentle overshoot.
- * - Scroll-safe: vertical swipes pass cleanly through to parent verticalScroll / LazyColumn.
+ * Material 3 Expressive thick-pill slider with zero-lag finger tracking & magnetic detent physics:
+ * - Discrete sliders with visible ticks (`steps in 1..16`): thumb magnetically latches to each tick,
+ *   flexing subtly (up to ~16% of a step) as the finger pulls away, then snaps with a crisp bouncy
+ *   spring + taptic tick when crossing the detent threshold (never cancelling mid-flight on every move).
+ * - Continuous / fine-stepped sliders (`steps == 0` or `steps > 16`, e.g. EQ -12..+12 dB): 0 ms direct
+ *   finger tracking via `snapTo`, subtle magnetic center detent around 0.0 on bipolar tracks, and
+ *   expressive spring settle on release, tap, or button nudges.
+ * - Track edges: volume-preserving rubber-band stretch on overscroll with bouncy rebound on release.
+ * - Scroll-safe: vertical swipes pass straight through to parent verticalScroll / LazyColumn.
  */
 @Composable
 fun ExpressiveSlider(
@@ -66,7 +67,8 @@ fun ExpressiveSlider(
     valueRange: ClosedFloatingPointRange<Float>,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    steps: Int = 0
+    steps: Int = 0,
+    onValueChangeFinished: (() -> Unit)? = null
 ) {
     val haptics = rememberDaxHaptics()
     val scope = rememberCoroutineScope()
@@ -77,18 +79,25 @@ fun ExpressiveSlider(
     val externalFrac = ((clamped - valueRange.start) / span).coerceIn(0f, 1f)
     val isBipolar = valueRange.start < 0f && valueRange.endInclusive > 0f
     val zeroFrac = if (isBipolar) ((0f - valueRange.start) / span).coerceIn(0f, 1f) else 0f
+    val isDiscreteMagnetic = steps in 1..16
 
     val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val currentOnFinished by rememberUpdatedState(onValueChangeFinished)
     val currentValueRange by rememberUpdatedState(valueRange)
     val currentSteps by rememberUpdatedState(steps)
     val currentEnabled by rememberUpdatedState(enabled)
     val currentIsBipolar by rememberUpdatedState(isBipolar)
     val currentZeroFrac by rememberUpdatedState(zeroFrac)
+    val currentIsDiscrete by rememberUpdatedState(isDiscreteMagnetic)
 
     var isInteracting by remember { mutableStateOf(false) }
     var lastNotifiedValue by remember(valueRange, steps) { mutableFloatStateOf(clamped) }
 
-    val visualFraction = remember { Animatable(externalFrac) }
+    // Primary thumb position (0..1); springs on detent hops, taps, and external updates.
+    val baseAnim = remember { Animatable(externalFrac) }
+    // Subtle magnetic flex offset around the current latched tick during discrete drag.
+    val pullAnim = remember { Animatable(0f) }
+    // Edge overscroll rubber-band stretch (-1..+1).
     val edgeStretch = remember { Animatable(0f) }
 
     val hapticBucketCount = when {
@@ -106,12 +115,12 @@ fun ExpressiveSlider(
         if (!isInteracting) {
             lastNotifiedValue = clamped
             lastHapticBucket = (externalFrac * hapticBucketCount).roundToInt()
-            if (abs(visualFraction.targetValue - externalFrac) > 0.0005f) {
-                visualFraction.animateTo(
+            if (abs(baseAnim.targetValue - externalFrac) > 0.0005f) {
+                baseAnim.animateTo(
                     targetValue = externalFrac,
                     animationSpec = spring(
-                        dampingRatio = 0.62f,
-                        stiffness = 500f
+                        dampingRatio = 0.60f,
+                        stiffness = 540f
                     )
                 )
             }
@@ -143,10 +152,11 @@ fun ExpressiveSlider(
     val inactiveTickColor = if (enabled) colors.inactiveTickColor else colors.disabledInactiveTickColor
 
     val trackPadPx = with(density) { 10.dp.toPx() }
+    val dragStartSlopPx = with(density) { 4.dp.toPx() }
     val maxStretchPx = with(density) { 8.dp.toPx() }
     val gapPx = with(density) { 6.dp.toPx() }
     val innerCornerPx = with(density) { 4.dp.toPx() }
-    val tickRadiusPx = with(density) { 1.6.dp.toPx() }
+    val tickRadiusPx = with(density) { 1.8.dp.toPx() }
     val zeroMarkerRadiusPx = with(density) { 2.dp.toPx() }
 
     Canvas(
@@ -160,25 +170,32 @@ fun ExpressiveSlider(
                     val targetFrac = ((target - currentValueRange.start) / rangeSpan).coerceIn(0f, 1f)
                     val snapped = snapFractionToValue(targetFrac, currentValueRange, currentSteps)
                     currentOnValueChange(snapped)
+                    currentOnFinished?.invoke()
                     true
                 }
             }
             .pointerInput(Unit) {
-                var followJob: Job? = null
-                var stretchJob: Job? = null
+                var hopJob: Job? = null
+                var releasePullJob: Job? = null
+                var releaseStretchJob: Job? = null
 
                 fun xToRawFraction(x: Float): Float {
                     val usable = (size.width - trackPadPx * 2f).coerceAtLeast(1f)
                     return (x - trackPadPx) / usable
                 }
 
-                fun emitFromFraction(rawFrac: Float, fireHaptics: Boolean): Pair<Float, Float> {
+                fun emitFromFraction(rawFrac: Float, fireHaptics: Boolean): Pair<Int, Float> {
                     val range = currentValueRange
                     val st = currentSteps
                     val rangeSpan = (range.endInclusive - range.start).coerceAtLeast(0.0001f)
                     val clampedFrac = rawFrac.coerceIn(0f, 1f)
                     val snappedVal = snapFractionToValue(clampedFrac, range, st)
                     val snappedFrac = ((snappedVal - range.start) / rangeSpan).coerceIn(0f, 1f)
+                    val stepIdx = if (st > 0) {
+                        (clampedFrac * (st + 1)).roundToInt().coerceIn(0, st + 1)
+                    } else {
+                        -1
+                    }
 
                     if (fireHaptics) {
                         val bucket = (snappedFrac * currentHapticBucketCount).roundToInt()
@@ -191,47 +208,7 @@ fun ExpressiveSlider(
                         lastNotifiedValue = snappedVal
                         currentOnValueChange(snappedVal)
                     }
-                    return snappedVal to snappedFrac
-                }
-
-                fun applyDragX(x: Float): Float {
-                    val rawFrac = xToRawFraction(x)
-                    val over = when {
-                        rawFrac < 0f -> rawFrac
-                        rawFrac > 1f -> rawFrac - 1f
-                        else -> 0f
-                    }
-                    val targetStretch = if (over == 0f) 0f else {
-                        val mag = abs(over)
-                        sign(over) * (1f - 1f / (1f + mag * 2.4f))
-                    }
-                    stretchJob?.cancel()
-                    stretchJob = scope.launch {
-                        edgeStretch.animateTo(
-                            targetValue = targetStretch,
-                            animationSpec = spring(dampingRatio = 0.88f, stiffness = 1800f)
-                        )
-                    }
-
-                    val stickyFrac = computeStickyFraction(
-                        rawFrac = rawFrac.coerceIn(0f, 1f),
-                        steps = currentSteps,
-                        isBipolar = currentIsBipolar,
-                        zeroFrac = currentZeroFrac
-                    )
-                    followJob?.cancel()
-                    followJob = scope.launch {
-                        visualFraction.animateTo(
-                            targetValue = stickyFrac,
-                            animationSpec = spring(
-                                dampingRatio = 0.84f,
-                                stiffness = 2000f
-                            )
-                        )
-                    }
-
-                    val (_, snappedFrac) = emitFromFraction(rawFrac, fireHaptics = true)
-                    return snappedFrac
+                    return stepIdx to snappedFrac
                 }
 
                 awaitEachGesture {
@@ -240,11 +217,11 @@ fun ExpressiveSlider(
 
                     val downPos = down.position
                     val pointerId = down.id
-                    val touchSlop = viewConfiguration.touchSlop
+                    val verticalSlop = viewConfiguration.touchSlop
                     var lastX = downPos.x
 
-                    // Phase 1: Distinguish Tap vs Horizontal Drag vs Vertical Scroll (105ms press latch)
-                    val mode: SliderGestureMode = withTimeoutOrNull(105L) {
+                    // Phase 1: Ultra-snappy Tap vs Horizontal Drag vs Vertical Scroll (45ms press latch)
+                    val mode: SliderGestureMode = withTimeoutOrNull(45L) {
                         var detected: SliderGestureMode? = null
                         while (detected == null) {
                             val event = awaitPointerEvent()
@@ -264,11 +241,11 @@ fun ExpressiveSlider(
                             }
                             val dx = change.position.x - downPos.x
                             val dy = change.position.y - downPos.y
-                            if (abs(dy) > touchSlop && abs(dy) > abs(dx) * 1.15f) {
+                            if (abs(dy) > verticalSlop && abs(dy) > abs(dx) * 1.15f) {
                                 detected = SliderGestureMode.Cancelled
                                 break
                             }
-                            if (abs(dx) > touchSlop * 0.4f && abs(dx) >= abs(dy)) {
+                            if (abs(dx) > dragStartSlopPx && abs(dx) >= abs(dy)) {
                                 change.consume()
                                 detected = SliderGestureMode.Drag(change.position.x)
                                 break
@@ -283,13 +260,14 @@ fun ExpressiveSlider(
                         is SliderGestureMode.Tap -> {
                             val rawFrac = xToRawFraction(mode.x)
                             val (_, snappedFrac) = emitFromFraction(rawFrac, fireHaptics = true)
-                            followJob?.cancel()
-                            followJob = scope.launch {
-                                visualFraction.animateTo(
+                            currentOnFinished?.invoke()
+                            hopJob?.cancel()
+                            hopJob = scope.launch {
+                                baseAnim.animateTo(
                                     targetValue = snappedFrac,
                                     animationSpec = spring(
-                                        dampingRatio = 0.60f,
-                                        stiffness = 520f
+                                        dampingRatio = 0.58f,
+                                        stiffness = 580f
                                     )
                                 )
                             }
@@ -297,7 +275,86 @@ fun ExpressiveSlider(
 
                         is SliderGestureMode.Drag -> {
                             isInteracting = true
-                            var finalSnappedFrac = applyDragX(mode.x)
+                            releasePullJob?.cancel()
+                            releaseStretchJob?.cancel()
+
+                            var latchedStepIdx = Int.MIN_VALUE
+                            var finalSnappedFrac = baseAnim.value
+
+                            fun processFingerX(x: Float, isFirst: Boolean) {
+                                val rawFrac = xToRawFraction(x)
+                                val over = when {
+                                    rawFrac < 0f -> rawFrac
+                                    rawFrac > 1f -> rawFrac - 1f
+                                    else -> 0f
+                                }
+                                val targetStretch = if (over == 0f) 0f else {
+                                    val mag = abs(over)
+                                    sign(over) * (1f - 1f / (1f + mag * 2.4f))
+                                }
+                                // Direct 0 ms synchronous rubber-band edge stretch
+                                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                    edgeStretch.snapTo(targetStretch)
+                                }
+
+                                val clampedFrac = rawFrac.coerceIn(0f, 1f)
+                                val (stepIdx, snappedFrac) = emitFromFraction(rawFrac, fireHaptics = true)
+                                finalSnappedFrac = snappedFrac
+
+                                if (currentIsDiscrete) {
+                                    // Magnetic detent mode: thumb stays latched to active tick, flexing
+                                    // subtly toward finger until crossing threshold, then spring-snaps!
+                                    val stepWidth = 1f / (currentSteps + 1).toFloat()
+                                    val deltaFromTick = (clampedFrac - snappedFrac).coerceIn(-stepWidth * 0.5f, stepWidth * 0.5f)
+                                    val pull = deltaFromTick * 0.30f
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        pullAnim.snapTo(pull)
+                                    }
+
+                                    if (stepIdx != latchedStepIdx) {
+                                        latchedStepIdx = stepIdx
+                                        hopJob?.cancel()
+                                        hopJob = scope.launch {
+                                            baseAnim.animateTo(
+                                                targetValue = snappedFrac,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.55f,
+                                                    stiffness = 780f
+                                                )
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    // Continuous / fine-stepped mode (e.g. EQ, Bass, Hz): 0 ms direct tracking
+                                    val directFrac = applyBipolarZeroMagnet(
+                                        frac = clampedFrac,
+                                        isBipolar = currentIsBipolar,
+                                        zeroFrac = currentZeroFrac
+                                    )
+                                    if (isFirst && abs(baseAnim.value - directFrac) > 0.04f) {
+                                        hopJob?.cancel()
+                                        hopJob = scope.launch {
+                                            baseAnim.animateTo(
+                                                targetValue = directFrac,
+                                                animationSpec = spring(
+                                                    dampingRatio = 0.78f,
+                                                    stiffness = 1400f
+                                                )
+                                            )
+                                        }
+                                    } else {
+                                        hopJob?.cancel()
+                                        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                            baseAnim.snapTo(directFrac)
+                                        }
+                                    }
+                                    scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                        pullAnim.snapTo(0f)
+                                    }
+                                }
+                            }
+
+                            processFingerX(mode.x, isFirst = true)
                             try {
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -307,29 +364,42 @@ fun ExpressiveSlider(
                                         break
                                     }
                                     change.consume()
-                                    finalSnappedFrac = applyDragX(change.position.x)
+                                    processFingerX(change.position.x, isFirst = false)
                                 }
                             } finally {
                                 isInteracting = false
-                                stretchJob?.cancel()
-                                stretchJob = scope.launch {
+                                currentOnFinished?.invoke()
+                                releaseStretchJob?.cancel()
+                                releaseStretchJob = scope.launch {
                                     edgeStretch.animateTo(
                                         targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.50f,
-                                            stiffness = 420f
+                                            dampingRatio = 0.48f,
+                                            stiffness = 460f
                                         )
                                     )
                                 }
-                                followJob?.cancel()
-                                followJob = scope.launch {
-                                    visualFraction.animateTo(
-                                        targetValue = finalSnappedFrac,
+                                releasePullJob?.cancel()
+                                releasePullJob = scope.launch {
+                                    pullAnim.animateTo(
+                                        targetValue = 0f,
                                         animationSpec = spring(
-                                            dampingRatio = 0.56f,
-                                            stiffness = 500f
+                                            dampingRatio = 0.52f,
+                                            stiffness = 600f
                                         )
                                     )
+                                }
+                                if (!currentIsDiscrete) {
+                                    hopJob?.cancel()
+                                    hopJob = scope.launch {
+                                        baseAnim.animateTo(
+                                            targetValue = finalSnappedFrac,
+                                            animationSpec = spring(
+                                                dampingRatio = 0.58f,
+                                                stiffness = 620f
+                                            )
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -353,7 +423,7 @@ fun ExpressiveSlider(
         val trackTop = centerY - trackH / 2f
         val trackBottom = centerY + trackH / 2f
 
-        val frac = visualFraction.value.coerceIn(0f, 1f)
+        val frac = (baseAnim.value + pullAnim.value).coerceIn(0f, 1f)
         val thumbCenterX = leftEdge + frac * trackSpan
         val halfGap = thumbW / 2f + gapPx
         val leftSegmentEnd = (thumbCenterX - halfGap).coerceIn(leftEdge, rightEdge)
@@ -382,11 +452,9 @@ fun ExpressiveSlider(
         }
 
         if (isBipolar) {
-            // Base inactive segments on both sides of thumb gap
             drawSegment(leftEdge, leftSegmentEnd, outerCorner, innerCornerPx, inactiveTrackColor)
             drawSegment(rightSegmentStart, rightEdge, innerCornerPx, outerCorner, inactiveTrackColor)
 
-            // Active centered fill from zeroX toward thumb gap
             val zeroX = leftEdge + zeroFrac * trackSpan
             if (frac > zeroFrac + 0.002f) {
                 val fillEnd = leftSegmentEnd
@@ -402,7 +470,6 @@ fun ExpressiveSlider(
                 }
             }
 
-            // Subtle center 0-marker dot when thumb is away from center
             if (abs(thumbCenterX - zeroX) > halfGap + zeroMarkerRadiusPx * 2f) {
                 drawCircle(
                     color = inactiveTickColor.copy(alpha = 0.55f),
@@ -415,13 +482,15 @@ fun ExpressiveSlider(
             drawSegment(rightSegmentStart, rightEdge, innerCornerPx, outerCorner, inactiveTrackColor)
         }
 
-        // Subtle discrete tick marks for coarse stepped sliders (e.g. properties / levels)
-        if (steps in 1..14) {
+        // Visible discrete tick dots for magnetic stepped sliders
+        if (isDiscreteMagnetic) {
             val segments = steps + 1
-            for (i in 1 until segments) {
+            for (i in 0..segments) {
                 val tickFrac = i.toFloat() / segments.toFloat()
                 val tx = leftEdge + tickFrac * trackSpan
-                if (tx > leftSegmentEnd - tickRadiusPx && tx < rightSegmentStart + tickRadiusPx) continue
+                // Keep end ticks slightly inset inside pill caps
+                val clampedTx = tx.coerceIn(leftEdge + outerCorner * 0.65f, rightEdge - outerCorner * 0.65f)
+                if (clampedTx > leftSegmentEnd - tickRadiusPx && clampedTx < rightSegmentStart + tickRadiusPx) continue
                 val isActive = if (isBipolar) {
                     val lo = minOf(zeroFrac, frac)
                     val hi = maxOf(zeroFrac, frac)
@@ -430,9 +499,9 @@ fun ExpressiveSlider(
                     tickFrac < frac
                 }
                 drawCircle(
-                    color = (if (isActive) activeTickColor else inactiveTickColor).copy(alpha = 0.55f),
+                    color = (if (isActive) activeTickColor else inactiveTickColor).copy(alpha = 0.62f),
                     radius = tickRadiusPx,
-                    center = Offset(tx, centerY)
+                    center = Offset(clampedTx, centerY)
                 )
             }
         }
@@ -464,44 +533,17 @@ private fun snapFractionToValue(
     }
 }
 
-/**
- * Computes a magnetic/sticky visual fraction that continuously follows the finger
- * while subtly pulling toward discrete detents (and toward 0.0 on bipolar EQ sliders).
- */
-private fun computeStickyFraction(
-    rawFrac: Float,
-    steps: Int,
+private fun applyBipolarZeroMagnet(
+    frac: Float,
     isBipolar: Boolean,
     zeroFrac: Float
 ): Float {
-    var f = rawFrac.coerceIn(0f, 1f)
-
-    // Gentle magnetic snap-zone around 0.0 on bipolar sliders (e.g. 0.0 dB on EQ)
-    if (isBipolar) {
-        val distZero = f - zeroFrac
-        val zeroZone = 0.028f
-        if (abs(distZero) < zeroZone) {
-            val u = distZero / zeroZone // -1..1
-            val pulled = u * 0.35f + (u * u * u) * 0.65f
-            return (zeroFrac + pulled * zeroZone).coerceIn(0f, 1f)
-        }
+    if (!isBipolar) return frac
+    val dist = frac - zeroFrac
+    val zone = 0.022f
+    if (abs(dist) < zone) {
+        val u = dist / zone
+        return (zeroFrac + (u * 0.25f + u * u * u * 0.75f) * zone).coerceIn(0f, 1f)
     }
-
-    if (steps > 0) {
-        val segments = steps + 1
-        val nearestIdx = (f * segments).roundToInt().coerceIn(0, segments)
-        val nearestFrac = nearestIdx.toFloat() / segments.toFloat()
-        val halfStep = 0.5f / segments.toFloat()
-        val u = ((f - nearestFrac) / halfStep).coerceIn(-1f, 1f)
-        // Stronger magnetic detent feel for coarse steps, silky micro-detents for fine 0.5 dB EQ
-        val magnet = when {
-            segments <= 10 -> 0.60f
-            segments <= 24 -> 0.42f
-            else -> 0.24f
-        }
-        val pulledU = u * (1f - magnet) + (u * u * u) * magnet
-        f = (nearestFrac + pulledU * halfStep).coerceIn(0f, 1f)
-    }
-
-    return f
+    return frac
 }

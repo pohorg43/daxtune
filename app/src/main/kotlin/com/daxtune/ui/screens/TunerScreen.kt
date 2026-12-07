@@ -1131,10 +1131,13 @@ private fun SliderParamRow(
                 fontFamily = FontFamily.Monospace
             )
         }
+        val spanInt = maxRaw - minRaw
+        val autoSteps = if (spanInt in 2..16) spanInt - 1 else 0
         ExpressiveSlider(
             value = rawValue.coerceIn(minRaw, maxRaw).toFloat(),
             onValueChange = { onChanged(it.roundToInt()) },
-            valueRange = minRaw.toFloat()..maxRaw.toFloat()
+            valueRange = minRaw.toFloat()..maxRaw.toFloat(),
+            steps = autoSteps
         )
     }
 }

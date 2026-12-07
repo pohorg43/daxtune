@@ -318,7 +318,12 @@ private fun DolbyPropCard(
                         val snapped = f.roundToInt().coerceIn(intRange.first, intRange.last)
                         if (snapped != sliderInt) {
                             sliderInt = snapped
-                            onDirectValueChange(snapped.toString())
+                        }
+                    },
+                    onValueChangeFinished = {
+                        val finalStr = sliderInt.toString()
+                        if (finalStr != prop.currentValue.trim()) {
+                            onDirectValueChange(finalStr)
                         }
                     },
                     valueRange = intRange.first.toFloat()..intRange.last.toFloat(),
