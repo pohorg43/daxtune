@@ -12,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.daxtune.BuildConfig
 import com.daxtune.core.model.BassMbdrcBand
+import com.daxtune.core.model.ComplexEqBaseMode
+import com.daxtune.core.model.ComplexEqEngine
+import com.daxtune.core.model.ComplexEqTuningState
 import com.daxtune.core.model.DapEffectPacketEncoder
 import com.daxtune.core.model.DaxDocument
 import com.daxtune.core.model.LosslessDax3XmlAdapter
@@ -34,7 +37,11 @@ class DaxTuneController(context: Context) {
     private val rootClient = DaxRootClient(appContext)
     private val xmlAdapter = LosslessDax3XmlAdapter()
     private val presetsDir = File(appContext.filesDir, "presets").apply { mkdirs() }
+    private val peqStoreFile = File(appContext.filesDir, "peq_profiles.dat")
     private var userManuallySelectedRoute = false
+
+    var peqStates by mutableStateOf<Map<String, ComplexEqTuningState>>(loadPeqStore())
+        private set
 
     var themeMode by mutableStateOf(
         runCatching { ThemeMode.valueOf(prefs.getString("theme_mode", ThemeMode.SYSTEM.name)!!) }
@@ -454,7 +461,151 @@ class DaxTuneController(context: Context) {
                     if (xmlTag == "virtual-bass-mode" && intVal > 0) {
                         add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBON, 1))
                     }
+                    if (xmlTag == "complex-equalizer-enable" && intVal == 1) {
+                        val ceqL = tuning.getIntList("complex-equalizer-tuning-left")
+                        val ceqR = tuning.getIntList("complex-equalizer-tuning-right")
+                        if (ceqL.size == ComplexEqEngine.RAW_CHANNEL_LEN || ceqR.size == ComplexEqEngine.RAW_CHANNEL_LEN) {
+                            add(DapEffectPacketEncoder.encodeComplexEqTuning(dev, ceqL, ceqR))
+                        }
+                    }
                     add(DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal))
+                }
+            }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    private fun loadPeqStore(): Map<String, ComplexEqTuningState> {
+        return runCatching {
+            if (!peqStoreFile.exists()) emptyMap()
+            else ComplexEqEngine.deserializeStore(peqStoreFile.readText())
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun savePeqStore(map: Map<String, ComplexEqTuningState>) {
+        runCatching {
+            peqStoreFile.writeText(ComplexEqEngine.serializeStore(map))
+        }
+    }
+
+    fun getComplexEqState(tuningName: String): ComplexEqTuningState {
+        peqStates[tuningName]?.let { return it }
+        val baseTuning = baseDocument?.tunings?.firstOrNull { it.name == tuningName }
+        val oemL = baseTuning?.getIntList("complex-equalizer-tuning-left").orEmpty()
+        val oemR = baseTuning?.getIntList("complex-equalizer-tuning-right").orEmpty()
+        val hasOem = ComplexEqEngine.hasNonFlatOemCurve(oemL, oemR)
+        return ComplexEqTuningState(
+            baseMode = if (hasOem) ComplexEqBaseMode.OVERLAY_OEM else ComplexEqBaseMode.FLAT
+        )
+    }
+
+    fun updateComplexEqState(
+        tuningName: String,
+        newState: ComplexEqTuningState,
+        persistStore: Boolean = true,
+        sendLiveNow: Boolean = true,
+        autoEnable: Boolean = false
+    ) {
+        val doc = workingDocument ?: return
+        val baseTuning = baseDocument?.tunings?.firstOrNull { it.name == tuningName }
+        val oemL = baseTuning?.getIntList("complex-equalizer-tuning-left")
+        val oemR = baseTuning?.getIntList("complex-equalizer-tuning-right")
+
+        val updatedMap = peqStates.toMutableMap().apply { put(tuningName, newState) }
+        peqStates = updatedMap
+        if (persistStore) {
+            savePeqStore(updatedMap)
+        }
+
+        val compiled = ComplexEqEngine.compile(newState, oemL, oemR)
+        val leftCsv = compiled.leftRaw.joinToString(",")
+        val rightCsv = compiled.rightRaw.joinToString(",")
+
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map["complex-equalizer-tuning-left"] = RawParamEntry(
+                    "complex-equalizer-tuning-left", leftCsv, mapOf("value" to leftCsv)
+                )
+                map["complex-equalizer-tuning-right"] = RawParamEntry(
+                    "complex-equalizer-tuning-right", rightCsv, mapOf("value" to rightCsv)
+                )
+                if (autoEnable) {
+                    map["complex-equalizer-enable"] = RawParamEntry(
+                        "complex-equalizer-enable", "true", mapOf("value" to "true")
+                    )
+                }
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled && sendLiveNow) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val isEnabled = tuning.getBool("complex-equalizer-enable")
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            val cmds = buildList {
+                for (dev in devices) {
+                    add(DapEffectPacketEncoder.encodeComplexEqTuning(dev, compiled.leftRaw, compiled.rightRaw))
+                    if (isEnabled || autoEnable) {
+                        add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_CEON, 1))
+                    }
+                }
+            }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun resetComplexEqToFlat(tuningName: String) {
+        val current = getComplexEqState(tuningName)
+        val flatState = ComplexEqTuningState(
+            mode = current.mode,
+            phaseMode = current.phaseMode,
+            baseMode = ComplexEqBaseMode.FLAT,
+            preampDb = 0f,
+            delayRightMs = 0f,
+            filters = ComplexEqTuningState.defaultFilters(),
+            drawLeftDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
+            drawRightDb = List(ComplexEqEngine.BIN_COUNT) { 0f },
+            drawLinked = true
+        )
+        updateComplexEqState(tuningName, flatState, persistStore = true, sendLiveNow = true, autoEnable = false)
+    }
+
+    fun resetComplexEqToOem(tuningName: String) {
+        val doc = workingDocument ?: return
+        val baseTuning = baseDocument?.tunings?.firstOrNull { it.name == tuningName } ?: return
+        val updatedMap = peqStates.toMutableMap().apply { remove(tuningName) }
+        peqStates = updatedMap
+        savePeqStore(updatedMap)
+
+        val oemL = baseTuning.params["complex-equalizer-tuning-left"]
+        val oemR = baseTuning.params["complex-equalizer-tuning-right"]
+        val oemEn = baseTuning.params["complex-equalizer-enable"]
+
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                if (oemL != null) map["complex-equalizer-tuning-left"] = oemL
+                if (oemR != null) map["complex-equalizer-tuning-right"] = oemR
+                if (oemEn != null) map["complex-equalizer-enable"] = oemEn
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            val ceqL = tuning.getIntList("complex-equalizer-tuning-left")
+            val ceqR = tuning.getIntList("complex-equalizer-tuning-right")
+            val ceqOn = if (tuning.getBool("complex-equalizer-enable")) 1 else 0
+            val cmds = buildList {
+                for (dev in devices) {
+                    if (ceqL.size == ComplexEqEngine.RAW_CHANNEL_LEN || ceqR.size == ComplexEqEngine.RAW_CHANNEL_LEN) {
+                        add(DapEffectPacketEncoder.encodeComplexEqTuning(dev, ceqL, ceqR))
+                    }
+                    add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_CEON, ceqOn))
                 }
             }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
@@ -929,6 +1080,11 @@ class DaxTuneController(context: Context) {
                     val h3 = tuning.getAttrInt("virtual-bass-subgains", "harmonic_3", -30)
                     val h4 = tuning.getAttrInt("virtual-bass-subgains", "harmonic_4", -192)
                     cmds += DapEffectPacketEncoder.encodeIntArray(dev, ParameterRegistry.FOURCC_VBHG, intArrayOf(h2, h3, h4))
+                }
+                val ceqL = tuning.getIntList("complex-equalizer-tuning-left")
+                val ceqR = tuning.getIntList("complex-equalizer-tuning-right")
+                if (ceqL.size == ComplexEqEngine.RAW_CHANNEL_LEN || ceqR.size == ComplexEqEngine.RAW_CHANNEL_LEN) {
+                    cmds += DapEffectPacketEncoder.encodeComplexEqTuning(dev, ceqL, ceqR)
                 }
                 for ((tag, entry) in tuning.params) {
                     if (tag in setOf(

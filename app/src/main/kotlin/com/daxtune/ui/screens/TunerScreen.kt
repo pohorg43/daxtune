@@ -45,7 +45,6 @@ import com.daxtune.core.model.DaxScale
 import com.daxtune.core.model.ParamUnit
 import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
-import com.daxtune.ui.charts.ComplexEqResponseCanvas
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
 import com.daxtune.ui.components.DolbyRouteAndProfileSelector
@@ -55,7 +54,7 @@ import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
 import kotlin.math.roundToInt
 
-private enum class TunerSection { EQ, IEQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
+private enum class TunerSection { EQ, PEQ, IEQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
 
 @Composable
 fun TunerScreen(controller: DaxTuneController) {
@@ -98,6 +97,7 @@ fun TunerScreen(controller: DaxTuneController) {
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             FilterChip(selected = section == TunerSection.EQ, onClick = { haptics.click(); section = TunerSection.EQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_eq)) })
+            FilterChip(selected = section == TunerSection.PEQ, onClick = { haptics.click(); section = TunerSection.PEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_peq)) })
             FilterChip(selected = section == TunerSection.IEQ, onClick = { haptics.click(); section = TunerSection.IEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_ieq)) })
             FilterChip(selected = section == TunerSection.OPTIMIZER, onClick = { haptics.click(); section = TunerSection.OPTIMIZER }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_optimizer)) })
             FilterChip(selected = section == TunerSection.BASS, onClick = { haptics.click(); section = TunerSection.BASS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_bass)) })
@@ -155,25 +155,22 @@ fun TunerScreen(controller: DaxTuneController) {
                         )
                     }
                 }
+            }
 
-                // Complex Equalizer (Live ceon toggle + QMF 77-bin L/R magnitude response viewer)
+            TunerSection.PEQ -> {
                 if (selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
-                    val ceqEnabled = selectedTuning.getBool("complex-equalizer-enable")
-                    val leftRaw = selectedTuning.getIntList("complex-equalizer-tuning-left")
-                    val rightRaw = selectedTuning.getIntList("complex-equalizer-tuning-right")
+                    ComplexEqSection(
+                        controller = controller,
+                        selectedTuning = selectedTuning,
+                        baseTuning = baseTuning
+                    )
+                } else {
                     ExpressiveTunerCard {
-                        BoolParamRow(
-                            label = "Complex Equalizer",
-                            checked = ceqEnabled,
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "complex-equalizer-enable", it.toString()) }
+                        Text(
+                            text = stringResource(R.string.ceq_unavailable),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        if (leftRaw.size >= 3 || rightRaw.size >= 3) {
-                            ComplexEqResponseCanvas(
-                                leftRaw = leftRaw,
-                                rightRaw = rightRaw,
-                                enabled = ceqEnabled
-                            )
-                        }
                     }
                 }
             }

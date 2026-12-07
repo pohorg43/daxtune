@@ -48,6 +48,7 @@ object ParameterRegistry {
     val FOURCC_VBM = DaxScale.fourccLe("vbm")
     val FOURCC_DOM = DaxScale.fourccLe("dom")
     val FOURCC_CEON = DaxScale.fourccLe("ceon")
+    val FOURCC_CEQT = DaxScale.fourccLe("ceqt")
 
     val specs: List<ParameterSpec> = listOf(
         // === EQUALIZER ===

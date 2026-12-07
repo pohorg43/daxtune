@@ -156,6 +156,26 @@ object DapEffectPacketEncoder {
     }
 
     /**
+     * `ceqt`: Verified in libdlbdsservice_sp.so ComplexEqualizerTranslator::dapTranslate (@ 0x353e8)
+     * and libswdap_sp.so Dap2Process::setParam (@ 0x13c16c, 0x13c93c):
+     *   [nCh=2, lenPerChannel=155, left[0..154], right[0..154]] (312 ints total).
+     * Each channel array is [shift, Re0, Im0, Re1, Im1, ..., Re76, Im76] in Q15.
+     */
+    fun encodeComplexEqTuning(audioDevice: Int, left: List<Int>, right: List<Int>): ParamCommand {
+        val len = ComplexEqEngine.RAW_CHANNEL_LEN
+        val arr = IntArray(2 + 2 * len)
+        arr[0] = 2
+        arr[1] = len
+        val safeL = if (left.size == len) left else ComplexEqEngine.flatRawChannel()
+        val safeR = if (right.size == len) right else safeL
+        for (i in 0 until len) {
+            arr[2 + i] = safeL[i]
+            arr[2 + len + i] = safeR[i]
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_CEQT, arr)
+    }
+
+    /**
      * `dom`: Verified in OutputModeTranslator::dapTranslate + live DlbDap2Process:
      *   Speaker:   [virtualizerEnable, 0, if (monoDevice) 0 else 1, ...mixMatrix] (95 ints on OPLUS speaker)
      *   Headphone: [virtualizerEnable, 1, 0] (3 ints)

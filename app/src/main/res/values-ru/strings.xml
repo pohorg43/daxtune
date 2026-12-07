@@ -172,4 +172,30 @@
     <string name="diag_rom_prop">Проп прошивки (static)</string>
     <string name="diag_rom_prop_ignored">игнорируется — загружена кастомная сборка</string>
     <string name="badge_custom_dolby">Кастом: %1$s</string>
+
+    <!-- Complex Equalizer (77-bin Hybrid QMF PEQ) -->
+    <string name="cat_peq">PEQ 77</string>
+    <string name="action_paste">Вставить</string>
+    <string name="action_copy">Копировать</string>
+    <string name="ceq_unavailable">Complex Equalizer не объявлен для этого тюнинга.</string>
+    <string name="ceq_mode_parametric">Параметрик</string>
+    <string name="ceq_mode_draw">Рисование</string>
+    <string name="ceq_phase_chip">Фаза φ°</string>
+    <string name="ceq_frequency">Частота</string>
+    <string name="ceq_gain">Усиление</string>
+    <string name="ceq_q_factor">Добротность Q</string>
+    <string name="ceq_draw_smooth">Сгладить</string>
+    <string name="ceq_draw_clear">Сброс (0 dB)</string>
+    <string name="ceq_dsp_phase_title">Фаза и предусиление</string>
+    <string name="ceq_phase_linear">Линейная (0°)</string>
+    <string name="ceq_phase_minimum">Минимальная фаза</string>
+    <string name="ceq_base_flat">С нуля (0 dB)</string>
+    <string name="ceq_base_oem">Поверх OEM</string>
+    <string name="ceq_preamp">Предусиление</string>
+    <string name="ceq_auto">Авто</string>
+    <string name="ceq_delay_lr">Задержка L/R</string>
+    <string name="ceq_reset_flat">Плоско 0 dB</string>
+    <string name="ceq_reset_oem">Заводская OEM</string>
+    <string name="ceq_autoeq_title">Импорт / экспорт AutoEQ</string>
+    <string name="ceq_autoeq_found">Найдено фильтров: %1$d</string>
 </resources>
