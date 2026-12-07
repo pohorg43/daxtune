@@ -7,135 +7,199 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.os.Message
 import android.os.Messenger
-import android.os.Process
-import android.system.Os
 import com.topjohnwu.superuser.ipc.RootService
 import java.io.File
 
 /**
- * Isolated root IPC service running as UID 0 via libsu RootService.
- * Uses Messenger IPC to avoid external AIDL toolchain dependency on ARM64 hosts.
+ * Isolated UID-0 RootService hosting all privileged Dolby operations and live AudioEffect transport.
+ * Uses Android Messenger IPC (zero AIDL build-tool requirement on ARM64).
  */
 class DaxRootService : RootService() {
 
     private lateinit var workerThread: HandlerThread
     private lateinit var messenger: Messenger
+    private val effectTransport = DapAudioEffectTransport()
 
     override fun onCreate() {
         super.onCreate()
         workerThread = HandlerThread("DaxRootWorker").apply { start() }
         messenger = Messenger(object : Handler(workerThread.looper) {
             override fun handleMessage(msg: Message) {
-                when (msg.what) {
-                    MSG_PROBE_DEVICE -> {
-                        val replyTo = msg.replyTo ?: return
-                        val reply = Message.obtain(null, MSG_PROBE_RESULT).apply {
-                            data = runReadOnlyProbe()
-                        }
-                        runCatching { replyTo.send(reply) }
+                val replyTo = msg.replyTo
+                val reqId = msg.arg1
+                val replyBundle = try {
+                    handleCommand(msg.what, msg.data)
+                } catch (t: Throwable) {
+                    Bundle().apply {
+                        putBoolean(KEY_OK, false)
+                        putString(KEY_MESSAGE, "${t.javaClass.simpleName}: ${t.message}")
                     }
-                    else -> super.handleMessage(msg)
+                }
+                if (replyTo != null) {
+                    val reply = Message.obtain(null, msg.what, reqId, 0).apply {
+                        data = replyBundle
+                    }
+                    runCatching { replyTo.send(reply) }
                 }
             }
         })
     }
 
+    private fun handleCommand(what: Int, req: Bundle): Bundle {
+        return when (what) {
+            MSG_PROBE_DEVICE -> {
+                val backupDir = File(req.getString(KEY_BACKUP_DIR, "/data/local/tmp/daxtune_backup"))
+                val env = DolbyRootOperations.probeEnvironment(backupDir)
+                Bundle().apply {
+                    putBoolean(KEY_OK, true)
+                    putInt(KEY_UID, env.rootUid)
+                    putInt(KEY_PID, env.rootPid)
+                    putString(KEY_SELINUX, env.selinuxContext)
+                    putString(KEY_DAX_VERSION, env.daxVersion)
+                    putString(KEY_HAL_INFO, env.halInfo)
+                    putString(KEY_XML_PATH, env.activeXmlPath)
+                    putString(KEY_SPATIALIZER_PATH, env.spatializerXmlPath)
+                    putString(KEY_DB_PATH, env.sqliteDbPath)
+                    putLong(KEY_DB_SIZE_KB, env.sqliteDbSizeKb)
+                    putString(KEY_DB_MD5, env.sqliteSignatureMd5)
+                    putInt(KEY_ACTIVE_PROFILE, env.activeProfileId)
+                    putBoolean(KEY_DAP_ENABLED, env.dapEnabled)
+                    putString(KEY_SOURCE_TYPE, env.externalMod.sourceType.name)
+                    putString(KEY_MOD_ID, env.externalMod.moduleId)
+                    putString(KEY_MOD_SOURCE_PATH, env.externalMod.sourcePath)
+                    putString(KEY_ACTIVE_SHA256, env.externalMod.activeSha256)
+                    putString(KEY_OEM_SHA256, env.externalMod.oemStockSha256)
+                    putBoolean(KEY_CONFLICT, env.externalMod.conflictWithDaxTune)
+                    putString(KEY_LAST_COMMIT_SHA, env.externalMod.lastCommittedSha256)
+                    putBoolean(KEY_GOLDEN_EXISTS, env.goldenBackupExists)
+                    putBoolean(KEY_MODULE_INSTALLED, env.daxTuneModuleInstalled)
+                }
+            }
+
+            MSG_LOAD_XML_LAYERS -> {
+                val xmlPath = req.getString(KEY_XML_PATH, "")
+                val ipcDir = File(req.getString(KEY_IPC_DIR, ""))
+                val backupDir = File(req.getString(KEY_BACKUP_DIR, ""))
+                val (activeOut, oemOut) = DolbyRootOperations.loadXmlLayersToIpc(xmlPath, ipcDir, backupDir)
+                Bundle().apply {
+                    putBoolean(KEY_OK, true)
+                    putString(KEY_ACTIVE_IPC_FILE, activeOut)
+                    putString(KEY_OEM_IPC_FILE, oemOut)
+                }
+            }
+
+            MSG_LIVE_APPLY -> {
+                val packet = req.getByteArray(KEY_PACKET) ?: ByteArray(0)
+                val res = effectTransport.sendParamPacket(packet)
+                Bundle().apply {
+                    putBoolean(KEY_OK, res.success)
+                    putInt(KEY_STATUS_CODE, res.statusCode)
+                    putString(KEY_MESSAGE, res.message)
+                }
+            }
+
+            MSG_COMMIT_SYSTEMLESS -> {
+                val targetXml = req.getString(KEY_XML_PATH, "")
+                val stagedFile = File(req.getString(KEY_STAGED_FILE, ""))
+                val (ok, msg) = DolbyRootOperations.commitSystemlessModule(targetXml, stagedFile)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_COMMIT_SQLITE -> {
+                val tuning = req.getString(KEY_TUNING_NAME, "")
+                val col = req.getString(KEY_SQLITE_COL, "")
+                val value = req.getString(KEY_SQLITE_VAL, "")
+                val (ok, msg) = DolbyRootOperations.commitDirectSqliteTuningParam(tuning, col, value)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_RESTORE_STOCK -> {
+                effectTransport.release()
+                val (ok, msg) = DolbyRootOperations.removeSystemlessModule()
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_TEE_VERIFY -> {
+                val res = DolbyRootOperations.captureTeeSnapshot()
+                Bundle().apply {
+                    putBoolean(KEY_OK, res.success)
+                    putStringArrayList(KEY_TEE_LINES, ArrayList(res.lines))
+                    putStringArrayList(KEY_TEE_KEYS, ArrayList(res.parsedParams.keys))
+                    putStringArrayList(KEY_TEE_VALS, ArrayList(res.parsedParams.values))
+                    putString(KEY_MESSAGE, res.error)
+                }
+            }
+
+            else -> Bundle().apply {
+                putBoolean(KEY_OK, false)
+                putString(KEY_MESSAGE, "Unknown command $what")
+            }
+        }
+    }
+
     override fun onBind(intent: Intent): IBinder = messenger.binder
 
     override fun onDestroy() {
+        effectTransport.release()
         if (::workerThread.isInitialized) {
             workerThread.quitSafely()
         }
         super.onDestroy()
     }
 
-    /**
-     * Strictly read-only Phase 3 smoke-test probe verifying RootService IPC and Dolby detection.
-     */
-    private fun runReadOnlyProbe(): Bundle {
-        val uid = Os.getuid()
-        val pid = Process.myPid()
-        val selinux = runCatching { File("/proc/self/attr/current").readText().trim('\u0000', '\n', ' ') }
-            .getOrDefault("unknown")
-
-        val daxVersion = getSystemProperty("ro.vendor.dolby.dax.version")
-            .ifBlank { getSystemProperty("vendor.audio.dolby.dax.version") }
-            .ifBlank { "unknown" }
-
-        val xmlPath = findActiveDaxXml()
-        val overlayModule = xmlPath?.let { detectOverlayModule(it) } ?: ""
-        val dbFile = File("/data/vendor/dolby/dax_sqlite3.db")
-        val dbInfo = if (dbFile.exists()) "${dbFile.absolutePath} (${dbFile.length() / 1024} KB)" else "not found"
-
-        return Bundle().apply {
-            putInt(KEY_UID, uid)
-            putInt(KEY_PID, pid)
-            putString(KEY_SELINUX, selinux)
-            putString(KEY_DAX_VERSION, daxVersion)
-            putString(KEY_XML_PATH, xmlPath ?: "not found")
-            putString(KEY_OVERLAY_MODULE, overlayModule)
-            putString(KEY_DB_INFO, dbInfo)
-        }
-    }
-
-    private fun getSystemProperty(key: String): String {
-        return runCatching {
-            val clazz = Class.forName("android.os.SystemProperties")
-            val get = clazz.getMethod("get", String::class.java, String::class.java)
-            (get.invoke(null, key, "") as? String).orEmpty().trim()
-        }.getOrDefault("")
-    }
-
-    private fun findActiveDaxXml(): String? {
-        val searchDirs = listOf(
-            "/odm/etc/dolby",
-            "/my_product/etc/dolby",
-            "/vendor/etc/dolby",
-            "/system_ext/etc/dolby",
-            "/system/etc/dolby"
-        )
-        for (dirPath in searchDirs) {
-            val dir = File(dirPath)
-            if (!dir.isDirectory) continue
-            val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".xml", ignoreCase = true) }.orEmpty()
-            val match = files.firstOrNull {
-                val n = it.name.lowercase()
-                (n.contains("dax") && n.contains("default")) && !n.contains("spatializer")
-            } ?: files.firstOrNull { it.name.equals("dax-default.xml", ignoreCase = true) }
-            if (match != null) return match.absolutePath
-        }
-        return null
-    }
-
-    private fun detectOverlayModule(targetPath: String): String {
-        val mountInfo = runCatching { File("/proc/1/mountinfo").readLines() }.getOrDefault(emptyList())
-        for (line in mountInfo) {
-            val parts = line.split(" ")
-            if (parts.size >= 5 && parts[4] == targetPath) {
-                val rootField = parts[3]
-                val marker = "/adb/modules/"
-                val idx = rootField.indexOf(marker)
-                if (idx >= 0) {
-                    val rest = rootField.substring(idx + marker.length)
-                    val modId = rest.substringBefore("/")
-                    return "$modId (bind-mount)"
-                }
-                return "overlaid ($rootField)"
-            }
-        }
-        return ""
-    }
-
     companion object {
         const val MSG_PROBE_DEVICE = 1
-        const val MSG_PROBE_RESULT = 2
+        const val MSG_LOAD_XML_LAYERS = 2
+        const val MSG_LIVE_APPLY = 3
+        const val MSG_COMMIT_SYSTEMLESS = 4
+        const val MSG_COMMIT_SQLITE = 5
+        const val MSG_RESTORE_STOCK = 6
+        const val MSG_TEE_VERIFY = 7
 
+        const val KEY_OK = "ok"
+        const val KEY_MESSAGE = "message"
+        const val KEY_STATUS_CODE = "status_code"
         const val KEY_UID = "uid"
         const val KEY_PID = "pid"
         const val KEY_SELINUX = "selinux"
         const val KEY_DAX_VERSION = "dax_version"
+        const val KEY_HAL_INFO = "hal_info"
         const val KEY_XML_PATH = "xml_path"
-        const val KEY_OVERLAY_MODULE = "overlay_module"
-        const val KEY_DB_INFO = "db_info"
+        const val KEY_SPATIALIZER_PATH = "spatializer_path"
+        const val KEY_DB_PATH = "db_path"
+        const val KEY_DB_SIZE_KB = "db_size_kb"
+        const val KEY_DB_MD5 = "db_md5"
+        const val KEY_ACTIVE_PROFILE = "active_profile"
+        const val KEY_DAP_ENABLED = "dap_enabled"
+        const val KEY_SOURCE_TYPE = "source_type"
+        const val KEY_MOD_ID = "mod_id"
+        const val KEY_MOD_SOURCE_PATH = "mod_source_path"
+        const val KEY_ACTIVE_SHA256 = "active_sha256"
+        const val KEY_OEM_SHA256 = "oem_sha256"
+        const val KEY_CONFLICT = "conflict"
+        const val KEY_LAST_COMMIT_SHA = "last_commit_sha"
+        const val KEY_GOLDEN_EXISTS = "golden_exists"
+        const val KEY_MODULE_INSTALLED = "module_installed"
+        const val KEY_IPC_DIR = "ipc_dir"
+        const val KEY_BACKUP_DIR = "backup_dir"
+        const val KEY_ACTIVE_IPC_FILE = "active_ipc_file"
+        const val KEY_OEM_IPC_FILE = "oem_ipc_file"
+        const val KEY_PACKET = "packet"
+        const val KEY_STAGED_FILE = "staged_file"
+        const val KEY_TUNING_NAME = "tuning_name"
+        const val KEY_SQLITE_COL = "sqlite_col"
+        const val KEY_SQLITE_VAL = "sqlite_val"
+        const val KEY_TEE_LINES = "tee_lines"
+        const val KEY_TEE_KEYS = "tee_keys"
+        const val KEY_TEE_VALS = "tee_vals"
     }
 }

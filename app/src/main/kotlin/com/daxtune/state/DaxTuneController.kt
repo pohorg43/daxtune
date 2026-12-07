@@ -1,0 +1,406 @@
+package com.daxtune.state
+
+import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import com.daxtune.core.model.DapEffectPacketEncoder
+import com.daxtune.core.model.DaxDocument
+import com.daxtune.core.model.LosslessDax3XmlAdapter
+import com.daxtune.core.model.ParameterRegistry
+import com.daxtune.core.model.RawParamEntry
+import com.daxtune.core.model.SafetyTier
+import com.daxtune.core.model.SemanticPatch
+import com.daxtune.core.root.DaxRootClient
+import com.daxtune.core.root.DolbyDeviceEnvironment
+import com.daxtune.core.root.TeeVerificationResult
+import java.io.File
+
+class DaxTuneController(context: Context) {
+
+    private val appContext = context.applicationContext
+    private val rootClient = DaxRootClient(appContext)
+    private val xmlAdapter = LosslessDax3XmlAdapter()
+    private val presetsDir = File(appContext.filesDir, "presets").apply { mkdirs() }
+
+    var isLoading by mutableStateOf(true)
+        private set
+    var errorMessage by mutableStateOf<String?>(null)
+        private set
+    var statusBanner by mutableStateOf<String?>(null)
+        private set
+
+    var env by mutableStateOf<DolbyDeviceEnvironment?>(null)
+        private set
+
+    var activeXmlRaw by mutableStateOf<String?>(null)
+        private set
+    var oemStockXmlRaw by mutableStateOf<String?>(null)
+        private set
+    var useOemStockAsBase by mutableStateOf(false)
+        private set
+
+    var baseDocument by mutableStateOf<DaxDocument?>(null)
+        private set
+    var workingDocument by mutableStateOf<DaxDocument?>(null)
+        private set
+
+    var selectedProfileId by mutableStateOf(2)
+    var selectedEndpoint by mutableStateOf("speaker")
+    var selectedTuningName by mutableStateOf("")
+
+    var livePreviewEnabled by mutableStateOf(true)
+    var expertModeUnlocked by mutableStateOf(false)
+    var lastLiveStatus by mutableStateOf<String?>(null)
+        private set
+    var teeResult by mutableStateOf<TeeVerificationResult?>(null)
+        private set
+    var isTeeRunning by mutableStateOf(false)
+        private set
+
+    var savedPresets by mutableStateOf<List<SemanticPatch>>(emptyList())
+        private set
+
+    val currentDiff: SemanticPatch
+        get() {
+            val base = baseDocument ?: return SemanticPatch("Diff", entries = emptyList())
+            val work = workingDocument ?: return SemanticPatch("Diff", entries = emptyList())
+            val baseSha = if (useOemStockAsBase) env?.externalMod?.oemStockSha256.orEmpty()
+            else env?.externalMod?.activeSha256.orEmpty()
+            return SemanticPatch.diff(base, work, name = "DaxTune Diff", baseSha256 = baseSha)
+        }
+
+    init {
+        reloadSavedPresets()
+    }
+
+    fun refreshAll() {
+        isLoading = true
+        errorMessage = null
+        rootClient.probeEnvironment { probeRes ->
+            probeRes.onFailure { t ->
+                isLoading = false
+                errorMessage = t.message ?: t.javaClass.simpleName
+            }.onSuccess { environment ->
+                env = environment
+                if (environment.activeXmlPath.isBlank()) {
+                    isLoading = false
+                    errorMessage = "Active Dolby DAX XML not found on device"
+                    return@onSuccess
+                }
+                rootClient.loadXmlLayers(environment.activeXmlPath) { xmlRes ->
+                    isLoading = false
+                    xmlRes.onFailure { t ->
+                        errorMessage = t.message ?: "Failed to read Dolby XML"
+                    }.onSuccess { layers ->
+                        activeXmlRaw = layers.activeXml
+                        oemStockXmlRaw = layers.oemStockXml
+                        applySelectedBase(preserveEdits = false)
+                        if (environment.activeProfileId >= 0) {
+                            selectedProfileId = environment.activeProfileId
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun switchBaseLayer(useOemStock: Boolean) {
+        if (useOemStock && oemStockXmlRaw.isNullOrBlank()) return
+        val pendingPatch = currentDiff
+        useOemStockAsBase = useOemStock
+        applySelectedBase(preserveEdits = pendingPatch.entries.isNotEmpty(), patchToRebase = pendingPatch)
+    }
+
+    private fun applySelectedBase(preserveEdits: Boolean, patchToRebase: SemanticPatch? = null) {
+        val raw = if (useOemStockAsBase && !oemStockXmlRaw.isNullOrBlank()) {
+            oemStockXmlRaw!!
+        } else {
+            activeXmlRaw ?: return
+        }
+        val parsedBase = runCatching { xmlAdapter.parse(raw) }.getOrElse {
+            errorMessage = "XML parse error: ${it.message}"
+            return
+        }
+        baseDocument = parsedBase
+        workingDocument = if (preserveEdits && patchToRebase != null && patchToRebase.entries.isNotEmpty()) {
+            val rebasedXml = xmlAdapter.applyPatchLossless(raw, patchToRebase)
+            runCatching { xmlAdapter.parse(rebasedXml) }.getOrDefault(parsedBase)
+        } else {
+            parsedBase
+        }
+        if (selectedTuningName.isBlank() || parsedBase.tunings.none { it.name == selectedTuningName }) {
+            selectedTuningName = parsedBase.tunings.firstOrNull { it.endpointType == selectedEndpoint }?.name
+                ?: parsedBase.tunings.firstOrNull()?.name.orEmpty()
+        }
+    }
+
+    fun selectEndpointAndTuning(endpoint: String) {
+        selectedEndpoint = endpoint
+        val doc = workingDocument ?: return
+        val match = doc.tunings.firstOrNull { it.endpointType == endpoint }
+        if (match != null) {
+            selectedTuningName = match.name
+        }
+    }
+
+    fun updateGeqBand(presetId: Int, bandIndex: Int, rawGain: Int) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag("graphic-equalizer-bands")
+        val clamped = spec?.clampForTier(rawGain, expertModeUnlocked) ?: rawGain
+        val updatedGeqs = doc.geqPresets.map { g ->
+            if (g.id != presetId) g else g.copy(
+                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) b.copy(gainRaw = clamped) else b }
+            )
+        }
+        workingDocument = doc.copy(geqPresets = updatedGeqs)
+
+        if (livePreviewEnabled) {
+            val preset = updatedGeqs.firstOrNull { it.id == presetId } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeGeqBands(dev, preset.bands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateOptimizerBand(tuningName: String, bandIndex: Int, leftRaw: Int, rightRaw: Int) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag("audio-optimizer-bands")
+        val cl = spec?.clampForTier(leftRaw, expertModeUnlocked) ?: leftRaw
+        val cr = spec?.clampForTier(rightRaw, expertModeUnlocked) ?: rightRaw
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else t.copy(
+                optimizerBands = t.optimizerBands.mapIndexed { i, b ->
+                    if (i == bandIndex) b.copy(gainLeftRaw = cl, gainRightRaw = cr) else b
+                }
+            )
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, tuning.optimizerBands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateRegulatorBand(
+        tuningName: String,
+        bandIndex: Int,
+        thresholdLowRaw: Int,
+        thresholdHighRaw: Int,
+        isolated: Boolean
+    ) {
+        if (!expertModeUnlocked) return
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag("regulator-tuning")
+        val cLow = spec?.clampForTier(thresholdLowRaw, true) ?: thresholdLowRaw
+        val cHigh = (spec?.clampForTier(thresholdHighRaw, true) ?: thresholdHighRaw).coerceAtLeast(cLow)
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else t.copy(
+                regulatorBands = t.regulatorBands.mapIndexed { i, b ->
+                    if (i == bandIndex) b.copy(thresholdLowRaw = cLow, thresholdHighRaw = cHigh, isolatedBand = isolated) else b
+                }
+            )
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled) {
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeRegulatorBands(dev, tuning.regulatorBands) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateTuningParam(tuningName: String, xmlTag: String, rawValue: String) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag(xmlTag)
+        if (spec?.safetyTier == SafetyTier.EXPERT_HARDWARE_RISK && !expertModeUnlocked) return
+
+        val finalValue = rawValue.toIntOrNull()?.let { v ->
+            spec?.clampForTier(v, expertModeUnlocked)?.toString() ?: rawValue
+        } ?: rawValue
+
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                val old = map[xmlTag]
+                map[xmlTag] = RawParamEntry(xmlTag, finalValue, old?.attributes ?: mapOf("value" to finalValue))
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+
+        if (livePreviewEnabled && spec != null) {
+            val intVal = when {
+                finalValue.equals("true", true) -> 1
+                finalValue.equals("false", true) -> 0
+                else -> finalValue.toIntOrNull() ?: return
+            }
+            val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun updateProfileEndpointParam(profileId: Int, endpointId: String, xmlTag: String, rawValue: String) {
+        val doc = workingDocument ?: return
+        val spec = ParameterRegistry.findByTag(xmlTag)
+        if (spec?.safetyTier == SafetyTier.EXPERT_HARDWARE_RISK && !expertModeUnlocked) return
+
+        val finalValue = rawValue.toIntOrNull()?.let { v ->
+            spec?.clampForTier(v, expertModeUnlocked)?.toString() ?: rawValue
+        } ?: rawValue
+
+        val updatedProfiles = doc.profiles.map { p ->
+            if (p.id != profileId) p else {
+                val eps = p.endpoints.toMutableMap()
+                val ep = eps[endpointId] ?: return@map p
+                val params = ep.params.toMutableMap()
+                params[xmlTag] = RawParamEntry(xmlTag, finalValue, mapOf("value" to finalValue))
+                eps[endpointId] = ep.copy(params = params)
+                p.copy(endpoints = eps)
+            }
+        }
+        workingDocument = doc.copy(profiles = updatedProfiles)
+
+        if (livePreviewEnabled && spec != null) {
+            val intVal = when {
+                finalValue.equals("true", true) -> 1
+                finalValue.equals("false", true) -> 0
+                else -> finalValue.toIntOrNull() ?: return
+            }
+            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    /**
+     * Instant Panic Restore: reverts working state to base and pushes base curves live to DSP.
+     */
+    fun panicRestoreLive() {
+        val base = baseDocument ?: return
+        workingDocument = base
+        val cmds = mutableListOf<DapEffectPacketEncoder.ParamCommand>()
+        val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+        base.geqPresets.firstOrNull { it.id == selectedProfileId }?.let { geq ->
+            devices.forEach { cmds += DapEffectPacketEncoder.encodeGeqBands(it, geq.bands) }
+        }
+        base.tunings.firstOrNull { it.name == selectedTuningName }?.let { tuning ->
+            val tDevs = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            tDevs.forEach {
+                cmds += DapEffectPacketEncoder.encodeAudioOptimizerBands(it, tuning.optimizerBands)
+                cmds += DapEffectPacketEncoder.encodeRegulatorBands(it, tuning.regulatorBands)
+            }
+        }
+        if (cmds.isNotEmpty()) {
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+        statusBanner = "Restored working DSP parameters to base"
+    }
+
+    fun commitSystemless() {
+        val environment = env ?: return
+        val baseRaw = if (useOemStockAsBase && !oemStockXmlRaw.isNullOrBlank()) oemStockXmlRaw!! else activeXmlRaw ?: return
+        val patch = currentDiff
+        val patchedXml = xmlAdapter.applyPatchLossless(baseRaw, patch)
+        rootClient.commitSystemless(environment.activeXmlPath, patchedXml) { res ->
+            res.onSuccess { msg ->
+                statusBanner = msg
+                refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Error: ${err.message}"
+            }
+        }
+    }
+
+    fun removeSystemlessOverlay() {
+        rootClient.removeSystemlessOverlay { res ->
+            res.onSuccess { msg ->
+                statusBanner = msg
+                refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Error: ${err.message}"
+            }
+        }
+    }
+
+    fun runTeeVerification() {
+        isTeeRunning = true
+        rootClient.captureTeeVerification { res ->
+            isTeeRunning = false
+            res.onSuccess { teeResult = it }
+                .onFailure { teeResult = TeeVerificationResult(false, emptyList(), emptyMap(), it.message ?: "error") }
+        }
+    }
+
+    fun saveCurrentAsPreset(name: String) {
+        val cleanName = name.trim().ifBlank { "Preset_${System.currentTimeMillis() / 1000}" }
+        val patch = currentDiff.copy(name = cleanName)
+        val fileName = cleanName.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".json"
+        File(presetsDir, fileName).writeText(patch.toJson())
+        reloadSavedPresets()
+        statusBanner = "Saved preset '$cleanName' (${patch.entries.size} changes)"
+    }
+
+    fun applyPreset(patch: SemanticPatch) {
+        val baseRaw = if (useOemStockAsBase && !oemStockXmlRaw.isNullOrBlank()) oemStockXmlRaw!! else activeXmlRaw ?: return
+        val patchedXml = xmlAdapter.applyPatchLossless(baseRaw, patch)
+        workingDocument = runCatching { xmlAdapter.parse(patchedXml) }.getOrElse {
+            statusBanner = "Preset apply failed: ${it.message}"
+            return
+        }
+        statusBanner = "Applied preset '${patch.name}' (${patch.entries.size} params)"
+    }
+
+    fun importPresetJson(json: String) {
+        val patch = runCatching { SemanticPatch.fromJson(json) }.getOrElse {
+            statusBanner = "Invalid preset JSON"
+            return
+        }
+        if (patch.entries.isEmpty()) {
+            statusBanner = "Preset JSON has 0 entries"
+            return
+        }
+        val fileName = patch.name.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".json"
+        File(presetsDir, fileName).writeText(patch.toJson())
+        reloadSavedPresets()
+        applyPreset(patch)
+    }
+
+    fun deletePreset(patch: SemanticPatch) {
+        val fileName = patch.name.replace(Regex("[^a-zA-Z0-9._-]"), "_") + ".json"
+        File(presetsDir, fileName).delete()
+        reloadSavedPresets()
+    }
+
+    fun clearBanner() {
+        statusBanner = null
+    }
+
+    private fun reloadSavedPresets() {
+        savedPresets = presetsDir.listFiles()
+            ?.filter { it.isFile && it.name.endsWith(".json") }
+            ?.sortedByDescending { it.lastModified() }
+            ?.mapNotNull { runCatching { SemanticPatch.fromJson(it.readText()) }.getOrNull() }
+            .orEmpty()
+    }
+
+    private fun sendLive(packet: ByteArray) {
+        rootClient.applyLivePacket(packet) { res ->
+            res.onSuccess { r ->
+                lastLiveStatus = if (r.success) "Live OK" else r.message
+            }.onFailure { t ->
+                lastLiveStatus = "Live err: ${t.message}"
+            }
+        }
+    }
+
+    fun release() {
+        rootClient.release()
+    }
+}

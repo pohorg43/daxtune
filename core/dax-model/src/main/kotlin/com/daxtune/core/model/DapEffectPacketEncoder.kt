@@ -1,0 +1,132 @@
+package com.daxtune.core.model
+
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
+/**
+ * Encodes binary packets matching dolby::EffectParamParser (libdapparamstorage_sp.so @ 0x3344, 0x3430)
+ * consumed by DapEffectContext::setParam(paramId = 0x00, packet) in libswdap_sp.so.
+ */
+object DapEffectPacketEncoder {
+
+    // Standard Android audio_devices_t bitmasks
+    const val AUDIO_DEVICE_OUT_EARPIECE = 0x1
+    const val AUDIO_DEVICE_OUT_SPEAKER = 0x2
+    const val AUDIO_DEVICE_OUT_WIRED_HEADSET = 0x4
+    const val AUDIO_DEVICE_OUT_WIRED_HEADPHONE = 0x8
+    const val AUDIO_DEVICE_OUT_BLUETOOTH_A2DP = 0x80
+    const val AUDIO_DEVICE_OUT_USB_HEADSET = 0x4000000
+    const val AUDIO_DEVICE_OUT_USB_DEVICE = 0x4000
+
+    data class ParamCommand(
+        val audioDevice: Int,
+        val fourccId: Int,
+        val values: IntArray
+    ) {
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is ParamCommand) return false
+            return audioDevice == other.audioDevice &&
+                fourccId == other.fourccId &&
+                values.contentEquals(other.values)
+        }
+
+        override fun hashCode(): Int {
+            var res = audioDevice
+            res = 31 * res + fourccId
+            res = 31 * res + values.contentHashCode()
+            return res
+        }
+    }
+
+    /**
+     * Wire layout (all little-endian int32):
+     *   [commitFlag, numParams, (audioDevice, fourccId, valueCount, values[0..valueCount-1])...]
+     */
+    fun encodePacket(commands: List<ParamCommand>, commit: Boolean = true): ByteArray {
+        val totalInts = 2 + commands.sumOf { 3 + it.values.size }
+        val buf = ByteBuffer.allocate(totalInts * 4).order(ByteOrder.LITTLE_ENDIAN)
+        buf.putInt(if (commit) 1 else 0)
+        buf.putInt(commands.size)
+        for (cmd in commands) {
+            buf.putInt(cmd.audioDevice)
+            buf.putInt(cmd.fourccId)
+            buf.putInt(cmd.values.size)
+            for (v in cmd.values) {
+                buf.putInt(v)
+            }
+        }
+        return buf.array()
+    }
+
+    fun int32ToLeBytes(value: Int): ByteArray =
+        ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(value).array()
+
+    /** `gebs`: [N, freq[0..N-1], gain[0..N-1]] (verified libswdap_sp.so @ 0x13b8b8). */
+    fun encodeGeqBands(audioDevice: Int, bands: List<EqBand>): ParamCommand {
+        val n = bands.size
+        val arr = IntArray(1 + 2 * n)
+        arr[0] = n
+        for (i in 0 until n) {
+            arr[1 + i] = bands[i].frequencyHz
+            arr[1 + n + i] = bands[i].gainRaw
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_GEBS, arr)
+    }
+
+    /** `iebs`: [N, freq[0..N-1], target[0..N-1]] (verified libswdap_sp.so @ 0x13c290). */
+    fun encodeIeqBands(audioDevice: Int, bands: List<EqBand>): ParamCommand {
+        val n = bands.size
+        val arr = IntArray(1 + 2 * n)
+        arr[0] = n
+        for (i in 0 until n) {
+            arr[1 + i] = bands[i].frequencyHz
+            arr[1 + n + i] = bands[i].gainRaw
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_IEBS, arr)
+    }
+
+    /** `aobs`: [N, nCh=2, freq[0..N-1], left[0..N-1], right[0..N-1]] (verified libswdap_sp.so @ 0x13c928). */
+    fun encodeAudioOptimizerBands(audioDevice: Int, bands: List<OptimizerBand>): ParamCommand {
+        val n = bands.size
+        val arr = IntArray(2 + 3 * n)
+        arr[0] = n
+        arr[1] = 2
+        for (i in 0 until n) {
+            arr[2 + i] = bands[i].frequencyHz
+            arr[2 + n + i] = bands[i].gainLeftRaw
+            arr[2 + 2 * n + i] = bands[i].gainRightRaw
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_AOBS, arr)
+    }
+
+    /** `arbs`: [N, freq[0..N-1], thr_low[0..N-1], thr_high[0..N-1], isolated[0..N-1]] (verified @ 0x13c048). */
+    fun encodeRegulatorBands(audioDevice: Int, bands: List<RegulatorBand>): ParamCommand {
+        val n = bands.size
+        val arr = IntArray(1 + 4 * n)
+        arr[0] = n
+        for (i in 0 until n) {
+            arr[1 + i] = bands[i].frequencyHz
+            arr[1 + n + i] = bands[i].thresholdLowRaw
+            arr[1 + 2 * n + i] = bands[i].thresholdHighRaw
+            arr[1 + 3 * n + i] = if (bands[i].isolatedBand) 1 else 0
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_ARBS, arr)
+    }
+
+    fun encodeScalar(audioDevice: Int, fourccId: Int, value: Int): ParamCommand =
+        ParamCommand(audioDevice, fourccId, intArrayOf(value))
+
+    fun endpointTypeToAudioDevices(endpointType: String): List<Int> = when (endpointType.lowercase()) {
+        "speaker", "internal_speaker" -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
+        "headphone" -> listOf(
+            AUDIO_DEVICE_OUT_WIRED_HEADPHONE,
+            AUDIO_DEVICE_OUT_WIRED_HEADSET,
+            AUDIO_DEVICE_OUT_BLUETOOTH_A2DP,
+            AUDIO_DEVICE_OUT_USB_HEADSET
+        )
+        "bluetooth" -> listOf(AUDIO_DEVICE_OUT_BLUETOOTH_A2DP)
+        "usb" -> listOf(AUDIO_DEVICE_OUT_USB_HEADSET, AUDIO_DEVICE_OUT_USB_DEVICE)
+        else -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
+    }
+}

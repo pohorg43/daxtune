@@ -1,0 +1,508 @@
+package com.daxtune.core.root
+
+import android.database.sqlite.SQLiteDatabase
+import android.os.Process
+import android.system.Os
+import java.io.File
+import java.security.MessageDigest
+
+/**
+ * Root-privileged Dolby inspection, multi-layer external mod detection,
+ * immutable Golden Stock Backup, persistence drivers (Systemless + SQLite),
+ * and dap.param.tee verification.
+ */
+object DolbyRootOperations {
+
+    const val MODULE_ID = "zz_daxtune_overlay"
+    const val MODULE_DIR = "/data/adb/modules/$MODULE_ID"
+    const val MODULES_ROOT = "/data/adb/modules"
+    const val SQLITE_DB_PATH = "/data/vendor/dolby/dax_sqlite3.db"
+    const val LAST_COMMIT_SHA_FILE = "$MODULE_DIR/.last_commit_sha256"
+
+    private val xmlSearchDirs = listOf(
+        "/odm/etc/dolby",
+        "/my_product/etc/dolby",
+        "/vendor/etc/dolby",
+        "/system_ext/etc/dolby",
+        "/system/etc/dolby"
+    )
+
+    fun probeEnvironment(backupDir: File): DolbyDeviceEnvironment {
+        val uid = Os.getuid()
+        val pid = Process.myPid()
+        val selinux = runCatching {
+            File("/proc/self/attr/current").readText().trim('\u0000', '\n', ' ')
+        }.getOrDefault("unknown")
+
+        val daxVersion = getSystemProperty("ro.vendor.dolby.dax.version")
+            .ifBlank { getSystemProperty("vendor.audio.dolby.dax.version") }
+            .ifBlank { "unknown" }
+
+        val halInfo = detectHalService()
+        val activeXmlPath = findActiveDaxXml() ?: ""
+        val spatializerPath = findSpatializerXml() ?: ""
+
+        val dbFile = File(SQLITE_DB_PATH)
+        val dbSizeKb = if (dbFile.exists()) dbFile.length() / 1024L else 0L
+        val dbMeta = readSqliteMetadata(dbFile)
+
+        val externalMod = if (activeXmlPath.isNotEmpty()) {
+            detectExternalModInfo(activeXmlPath)
+        } else {
+            ExternalModInfo(
+                sourceType = ConfigSourceType.OEM_STOCK,
+                moduleId = "",
+                sourcePath = "",
+                activeSha256 = "",
+                oemStockSha256 = "",
+                conflictWithDaxTune = false,
+                lastCommittedSha256 = ""
+            )
+        }
+
+        val goldenExists = File(backupDir, "golden_metadata.txt").exists()
+        val moduleInstalled = File("$MODULE_DIR/module.prop").exists() && !File("$MODULE_DIR/disable").exists()
+
+        return DolbyDeviceEnvironment(
+            rootUid = uid,
+            rootPid = pid,
+            selinuxContext = selinux,
+            daxVersion = daxVersion,
+            halInfo = halInfo,
+            activeXmlPath = activeXmlPath,
+            spatializerXmlPath = spatializerPath,
+            sqliteDbPath = if (dbFile.exists()) SQLITE_DB_PATH else "",
+            sqliteDbSizeKb = dbSizeKb,
+            sqliteSignatureMd5 = dbMeta.signatureMd5,
+            activeProfileId = dbMeta.profileId,
+            dapEnabled = dbMeta.dapEnabled,
+            externalMod = externalMod,
+            goldenBackupExists = goldenExists,
+            daxTuneModuleInstalled = moduleInstalled
+        )
+    }
+
+    /**
+     * Reads Layer 1 (active XML) and Layer 0 (True OEM Stock via isolated unshare -m) into [ipcDir],
+     * and creates the immutable Golden Stock Snapshot if it does not yet exist.
+     */
+    fun loadXmlLayersToIpc(
+        activeXmlPath: String,
+        ipcDir: File,
+        backupDir: File
+    ): Pair<String, String> {
+        ipcDir.mkdirs()
+        val activeFile = File(activeXmlPath)
+        val activeOut = File(ipcDir, "active_dax.xml")
+        val oemOut = File(ipcDir, "oem_stock_dax.xml")
+
+        val activeBytes = activeFile.readBytes()
+        activeOut.writeBytes(activeBytes)
+        makeWorldReadableInAppDir(activeOut)
+
+        val oemBytes = readTrueOemStockBytes(activeXmlPath)
+        if (oemBytes != null && oemBytes.isNotEmpty()) {
+            oemOut.writeBytes(oemBytes)
+            makeWorldReadableInAppDir(oemOut)
+        } else {
+            oemOut.delete()
+        }
+
+        ensureGoldenBackup(activeXmlPath, activeBytes, oemBytes, backupDir)
+        return activeOut.absolutePath to (if (oemOut.exists()) oemOut.absolutePath else "")
+    }
+
+    /**
+     * Immutable Golden Stock Snapshot created once on first run (never overwritten).
+     */
+    fun ensureGoldenBackup(
+        activeXmlPath: String,
+        activeBytes: ByteArray,
+        oemBytes: ByteArray?,
+        backupDir: File
+    ) {
+        val metaFile = File(backupDir, "golden_metadata.txt")
+        if (metaFile.exists()) return
+        backupDir.mkdirs()
+
+        File(backupDir, "golden_active.xml").writeBytes(activeBytes)
+        if (oemBytes != null && oemBytes.isNotEmpty()) {
+            File(backupDir, "golden_oem_stock.xml").writeBytes(oemBytes)
+        }
+        val dbFile = File(SQLITE_DB_PATH)
+        if (dbFile.exists()) {
+            runCatching { dbFile.copyTo(File(backupDir, "golden_dax_sqlite3.db"), overwrite = false) }
+        }
+        val selinux = runShell("ls -Z \"$activeXmlPath\" 2>/dev/null").trim()
+        val meta = buildString {
+            appendLine("active_xml_path=$activeXmlPath")
+            appendLine("active_sha256=${sha256(activeBytes)}")
+            appendLine("oem_stock_sha256=${oemBytes?.let { sha256(it) } ?: "unavailable"}")
+            appendLine("selinux_ls=$selinux")
+            appendLine("timestamp_ms=${System.currentTimeMillis()}")
+        }
+        metaFile.writeText(meta)
+    }
+
+    /**
+     * Commits patched XML safely via systemless module /data/adb/modules/zz_daxtune_overlay/.
+     * Compatible with Magisk, KernelSU (+ forks), APatch, Mountify, and NoMount,
+     * with adaptive post-fs-data.sh fallback when an external skip_mount module (e.g. NLSound)
+     * or custom OEM partition (/my_product) overrides the target path.
+     */
+    fun commitSystemlessModule(targetXmlPath: String, stagedXmlFile: File): Pair<Boolean, String> {
+        return try {
+            val content = stagedXmlFile.readBytes()
+            val commitSha = sha256(content)
+            val modRoot = File(MODULE_DIR)
+            modRoot.mkdirs()
+
+            // Remove disable flag if previously disabled
+            File(modRoot, "disable").delete()
+            File(modRoot, "remove").delete()
+
+            // Opt-in handshake marker for friendly modules (e.g., future NLSound integration)
+            File(modRoot, "takeover_dax_xml").writeText("active\n")
+            File(LAST_COMMIT_SHA_FILE).writeText(commitSha)
+
+            // Standard module.prop
+            File(modRoot, "module.prop").writeText(
+                """
+                id=$MODULE_ID
+                name=DaxTune Dolby Overlay
+                version=v1.0
+                versionCode=1
+                author=DaxTune
+                description=Systemless Dolby DAX configuration overlay managed by DaxTune.
+                """.trimIndent() + "\n"
+            )
+
+            // Mirror into standard system/<rel> for Magisk / KSU / APatch / Mountify / NoMount
+            val relPath = targetXmlPath.removePrefix("/")
+            val systemRelPath = if (relPath.startsWith("system/")) relPath else "system/$relPath"
+            val overlayTarget = File(modRoot, systemRelPath)
+            overlayTarget.parentFile?.mkdirs()
+            overlayTarget.writeBytes(content)
+
+            // Also keep canonical copy in modRoot/payload.xml for adaptive post-fs-data.sh fallback
+            val payloadFile = File(modRoot, "payload.xml")
+            payloadFile.writeBytes(content)
+
+            // Ensure proper permissions and SELinux context
+            runShell(
+                "chmod 0644 \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" && " +
+                    "chcon u:object_r:vendor_configs_file:s0 \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" 2>/dev/null || true"
+            )
+
+            // Adaptive post-fs-data.sh:
+            // Only performs bind-mount if active file does NOT already match our committed SHA-256
+            // (so NoMount / Mountify remain mount-clean when no external skip_mount module conflicts,
+            // while still winning reliably over NLSound or /my_product bind-mounts!).
+            val postFsScript = File(modRoot, "post-fs-data.sh")
+            postFsScript.writeText(
+                """
+                #!/system/bin/sh
+                MODDIR=${'$'}{0%/*}
+                TARGET="$targetXmlPath"
+                PAYLOAD="${'$'}MODDIR/payload.xml"
+                EXPECTED="$commitSha"
+
+                [ -f "${'$'}PAYLOAD" ] || exit 0
+                [ -f "${'$'}TARGET" ] || exit 0
+
+                CURRENT=${'$'}(sha256sum "${'$'}TARGET" 2>/dev/null | cut -d' ' -f1)
+                if [ "${'$'}CURRENT" != "${'$'}EXPECTED" ]; then
+                    chmod 0644 "${'$'}PAYLOAD"
+                    chcon u:object_r:vendor_configs_file:s0 "${'$'}PAYLOAD" 2>/dev/null
+                    mount --bind "${'$'}PAYLOAD" "${'$'}TARGET" 2>/dev/null
+                fi
+                """.trimIndent() + "\n"
+            )
+            runShell("chmod 0755 \"${postFsScript.absolutePath}\"")
+
+            true to "Module $MODULE_ID updated (SHA256=${commitSha.take(12)}). Reboot to apply permanently."
+        } catch (t: Throwable) {
+            false to "Commit failed: ${t.message}"
+        }
+    }
+
+    /**
+     * Direct SQLite Sync: updates selected profile/tuning fields inside /data/vendor/dolby/dax_sqlite3.db
+     * without creating any filesystem overlay, preserving strict ownership (media:audio, 0600, vendor_data_file).
+     */
+    fun commitDirectSqliteTuningParam(
+        tuningName: String,
+        columnName: String,
+        newValue: String
+    ): Pair<Boolean, String> {
+        val dbFile = File(SQLITE_DB_PATH)
+        if (!dbFile.exists()) return false to "dax_sqlite3.db not found"
+        if (!columnName.matches(Regex("^[a-z0-9_]+$"))) return false to "Invalid SQLite column: $columnName"
+        return try {
+            val db = SQLiteDatabase.openDatabase(SQLITE_DB_PATH, null, SQLiteDatabase.OPEN_READWRITE)
+            db.use {
+                val stmt = it.compileStatement("UPDATE tunings SET $columnName = ? WHERE name = ?")
+                stmt.bindString(1, newValue)
+                stmt.bindString(2, tuningName)
+                val rows = stmt.executeUpdateDelete()
+                stmt.close()
+                runShell("chown media:audio \"$SQLITE_DB_PATH\" && chmod 0600 \"$SQLITE_DB_PATH\" && chcon u:object_r:vendor_data_file:s0 \"$SQLITE_DB_PATH\" 2>/dev/null || true")
+                true to "Updated $rows row(s) in dax_sqlite3.db (tunings.$columnName)"
+            }
+        } catch (t: Throwable) {
+            false to "SQLite update failed: ${t.message}"
+        }
+    }
+
+    /**
+     * Removes the DaxTune systemless overlay module to restore previous/stock state.
+     */
+    fun removeSystemlessModule(): Pair<Boolean, String> {
+        return try {
+            val dir = File(MODULE_DIR)
+            if (dir.exists()) {
+                runShell("rm -rf \"$MODULE_DIR\"")
+            }
+            true to "Removed $MODULE_ID. Reboot to restore previous config."
+        } catch (t: Throwable) {
+            false to "Restore failed: ${t.message}"
+        }
+    }
+
+    /**
+     * Captures live applied DSP parameters using verified vendor.dolby.dap.param.tee bitmask (bit 1 = logcat).
+     * Always resets vendor.dolby.dap.param.tee back to 0 in a finally block.
+     */
+    fun captureTeeSnapshot(): TeeVerificationResult {
+        return try {
+            runShell("logcat -c 2>/dev/null || true")
+            runShell("setprop vendor.dolby.dap.param.tee 2")
+            Thread.sleep(450)
+            val raw = runShell("logcat -d -s DlbDlbBufferAdapter:V -t 80 2>/dev/null")
+            val lines = raw.lines().filter { it.isNotBlank() }
+            val parsed = linkedMapOf<String, String>()
+            val paramRegex = Regex("dumpParams\\(([^=\\s]+)\\s*=\\s*(.+?)\\)\\s*$")
+            for (line in lines) {
+                val m = paramRegex.find(line)
+                if (m != null) {
+                    parsed[m.groupValues[1]] = m.groupValues[2]
+                }
+            }
+            TeeVerificationResult(success = true, lines = lines, parsedParams = parsed)
+        } catch (t: Throwable) {
+            TeeVerificationResult(success = false, lines = emptyList(), parsedParams = emptyMap(), error = t.message ?: "error")
+        } finally {
+            runCatching { runShell("setprop vendor.dolby.dap.param.tee 0") }
+        }
+    }
+
+    /**
+     * 4-Signal External Mod Detector (mountinfo of DMS PID + stat st_dev + module SHA-256 + conflict check).
+     */
+    private fun detectExternalModInfo(activeXmlPath: String): ExternalModInfo {
+        val activeFile = File(activeXmlPath)
+        val activeBytes = runCatching { activeFile.readBytes() }.getOrNull()
+        val activeSha = activeBytes?.let { sha256(it) } ?: ""
+        val oemBytes = readTrueOemStockBytes(activeXmlPath)
+        val oemSha = oemBytes?.let { sha256(it) } ?: ""
+        val lastCommittedSha = runCatching { File(LAST_COMMIT_SHA_FILE).readText().trim() }.getOrDefault("")
+        val moduleInstalled = File("$MODULE_DIR/module.prop").exists() && !File("$MODULE_DIR/disable").exists()
+        val conflict = moduleInstalled && lastCommittedSha.isNotEmpty() && activeSha.isNotEmpty() && activeSha != lastCommittedSha
+
+        // Signal 1: /proc/<dms_pid>/mountinfo (fallback /proc/1/mountinfo)
+        val dmsPid = findDolbyDmsPid()
+        val mountInfoPath = if (dmsPid != null) "/proc/$dmsPid/mountinfo" else "/proc/1/mountinfo"
+        val mountLines = runCatching { File(mountInfoPath).readLines() }
+            .getOrElse { runCatching { File("/proc/1/mountinfo").readLines() }.getOrDefault(emptyList()) }
+
+        for (line in mountLines) {
+            val parts = line.split(" ")
+            if (parts.size < 5) continue
+            val mountPoint = parts[4]
+            if (mountPoint == activeXmlPath) {
+                val rootField = parts[3]
+                val modId = extractModuleIdFromPath(rootField)
+                val srcType = if (modId == MODULE_ID) ConfigSourceType.DAXTUNE_OVERLAY else ConfigSourceType.BIND_MOUNT
+                return ExternalModInfo(srcType, modId, rootField, activeSha, oemSha, conflict, lastCommittedSha)
+            }
+            if (activeXmlPath.startsWith("$mountPoint/") && line.contains(" - overlay ")) {
+                val modMatch = findModuleBySha256(activeSha)
+                val modId = modMatch?.first ?: "overlayfs"
+                val srcType = if (modId == MODULE_ID) ConfigSourceType.DAXTUNE_OVERLAY else ConfigSourceType.OVERLAYFS
+                return ExternalModInfo(srcType, modId, modMatch?.second ?: mountPoint, activeSha, oemSha, conflict, lastCommittedSha)
+            }
+        }
+
+        // Signal 2 & 3: stat().st_dev mismatch OR enabled module SHA-256 match (handles NoMount VFS redirect!)
+        val devMismatch = runCatching {
+            val parent = activeFile.parentFile ?: return@runCatching false
+            Os.stat(activeXmlPath).st_dev != Os.stat(parent.absolutePath).st_dev
+        }.getOrDefault(false)
+
+        val modMatch = if (activeSha.isNotEmpty()) findModuleBySha256(activeSha) else null
+        if (modMatch != null) {
+            val srcType = if (modMatch.first == MODULE_ID) ConfigSourceType.DAXTUNE_OVERLAY else ConfigSourceType.NOMOUNT_OR_HIDDEN
+            return ExternalModInfo(srcType, modMatch.first, modMatch.second, activeSha, oemSha, conflict, lastCommittedSha)
+        }
+        if (devMismatch || (oemSha.isNotEmpty() && activeSha.isNotEmpty() && oemSha != activeSha)) {
+            return ExternalModInfo(ConfigSourceType.NOMOUNT_OR_HIDDEN, "unknown_mod", activeXmlPath, activeSha, oemSha, conflict, lastCommittedSha)
+        }
+
+        return ExternalModInfo(ConfigSourceType.OEM_STOCK, "", activeXmlPath, activeSha, oemSha, conflict, lastCommittedSha)
+    }
+
+    /**
+     * Reads underlying True OEM Stock file via a non-recursive RO bind-mount of the top-level
+     * partition (e.g. /odm, /vendor, /my_product). Linux non-recursive MS_BIND exposes the raw
+     * underlying RO filesystem without child bind-mounts and NEVER touches or unmounts live mounts.
+     */
+    private fun readTrueOemStockBytes(activeXmlPath: String): ByteArray? {
+        val segments = activeXmlPath.removePrefix("/").split("/")
+        if (segments.size < 2) return null
+        val partition = "/${segments[0]}"
+        val relPath = segments.drop(1).joinToString("/")
+        val peekDir = "/data/local/tmp/.daxtune_oem_peek_${Process.myPid()}"
+        return runCatching {
+            val script = """
+                mkdir -p "$peekDir" 2>/dev/null || exit 1
+                if mount -o bind,ro "$partition" "$peekDir" 2>/dev/null; then
+                    cat "$peekDir/$relPath" 2>/dev/null
+                    rc=${'$'}?
+                    umount "$peekDir" 2>/dev/null
+                    rmdir "$peekDir" 2>/dev/null
+                    exit ${'$'}rc
+                else
+                    rmdir "$peekDir" 2>/dev/null
+                    exit 1
+                fi
+            """.trimIndent()
+            val proc = ProcessBuilder("sh", "-c", script).start()
+            val bytes = proc.inputStream.readBytes()
+            val code = proc.waitFor()
+            if (code == 0 && bytes.isNotEmpty()) bytes else null
+        }.getOrNull()
+    }
+
+    private fun findModuleBySha256(targetSha: String): Pair<String, String>? {
+        val root = File(MODULES_ROOT)
+        if (!root.isDirectory) return null
+        val modules = root.listFiles()?.filter { it.isDirectory && !File(it, "disable").exists() }.orEmpty()
+        for (mod in modules) {
+            val xmls = mod.walkTopDown().maxDepth(6).filter {
+                it.isFile && it.name.endsWith(".xml", ignoreCase = true) &&
+                    (it.name.contains("dax", true) || it.name.contains("dolby", true))
+            }
+            for (f in xmls) {
+                val sha = runCatching { sha256(f.readBytes()) }.getOrNull() ?: continue
+                if (sha == targetSha) {
+                    return mod.name to f.absolutePath
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findDolbyDmsPid(): Int? {
+        val procDir = File("/proc")
+        val pids = procDir.listFiles()?.filter { it.isDirectory && it.name.all(Char::isDigit) }.orEmpty()
+        for (p in pids) {
+            val cmd = runCatching { File(p, "cmdline").readText() }.getOrDefault("")
+            if (cmd.contains("dolby") && cmd.contains("dms")) {
+                return p.name.toIntOrNull()
+            }
+        }
+        return null
+    }
+
+    private fun extractModuleIdFromPath(path: String): String {
+        val marker = "/adb/modules/"
+        val idx = path.indexOf(marker)
+        if (idx < 0) return "unknown"
+        return path.substring(idx + marker.length).substringBefore("/")
+    }
+
+    private fun detectHalService(): String {
+        val hidl = runShell("lshal 2>/dev/null | grep -iE 'dolby.*dms' | head -n 1").trim()
+        if (hidl.isNotEmpty()) {
+            val token = hidl.split(Regex("\\s+")).firstOrNull { it.contains("::") } ?: hidl
+            return "HIDL: $token"
+        }
+        val aidl = runShell("service list 2>/dev/null | grep -iE 'dolby.*dms' | head -n 1").trim()
+        if (aidl.isNotEmpty()) return "AIDL: $aidl"
+        return "AudioEffect DAP (UUID 9d4921da)"
+    }
+
+    private fun findActiveDaxXml(): String? {
+        for (dirPath in xmlSearchDirs) {
+            val dir = File(dirPath)
+            if (!dir.isDirectory) continue
+            val files = dir.listFiles()?.filter { it.isFile && it.name.endsWith(".xml", ignoreCase = true) }.orEmpty()
+            val match = files.firstOrNull {
+                val n = it.name.lowercase()
+                n.contains("dax") && n.contains("default") && !n.contains("spatializer")
+            } ?: files.firstOrNull { it.name.equals("dax-default.xml", ignoreCase = true) }
+            if (match != null) return match.absolutePath
+        }
+        return null
+    }
+
+    private fun findSpatializerXml(): String? {
+        for (dirPath in xmlSearchDirs) {
+            val dir = File(dirPath)
+            if (!dir.isDirectory) continue
+            val match = dir.listFiles()?.firstOrNull {
+                it.isFile && it.name.lowercase().contains("spatializer") && it.name.endsWith(".xml", true)
+            }
+            if (match != null) return match.absolutePath
+        }
+        return null
+    }
+
+    private data class SqliteMeta(val signatureMd5: String, val profileId: Int, val dapEnabled: Boolean)
+
+    private fun readSqliteMetadata(dbFile: File): SqliteMeta {
+        if (!dbFile.exists()) return SqliteMeta("", -1, false)
+        return runCatching {
+            val db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+            db.use {
+                val map = mutableMapOf<String, String>()
+                it.rawQuery("SELECT key, value FROM configuration", null).use { c ->
+                    while (c.moveToNext()) {
+                        map[c.getString(0)] = c.getString(1) ?: ""
+                    }
+                }
+                SqliteMeta(
+                    signatureMd5 = map["signature"].orEmpty(),
+                    profileId = map["Profile"]?.toIntOrNull() ?: -1,
+                    dapEnabled = map["State"].equals("true", ignoreCase = true) || map["State"] == "1"
+                )
+            }
+        }.getOrDefault(SqliteMeta("", -1, false))
+    }
+
+    private fun getSystemProperty(key: String): String {
+        return runCatching {
+            val clazz = Class.forName("android.os.SystemProperties")
+            val get = clazz.getMethod("get", String::class.java, String::class.java)
+            (get.invoke(null, key, "") as? String).orEmpty().trim()
+        }.getOrDefault("")
+    }
+
+    private fun runShell(cmd: String): String {
+        return runCatching {
+            val proc = ProcessBuilder("sh", "-c", cmd).redirectErrorStream(true).start()
+            val out = proc.inputStream.bufferedReader().readText()
+            proc.waitFor()
+            out
+        }.getOrDefault("")
+    }
+
+    private fun makeWorldReadableInAppDir(file: File) {
+        runCatching { Os.chmod(file.absolutePath, 0b110_100_100) } // 0644
+    }
+
+    fun sha256(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        return digest.joinToString("") { "%02x".format(it) }
+    }
+}

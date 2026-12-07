@@ -1,15 +1,68 @@
 <resources>
     <string name="app_name">DaxTune</string>
-    <string name="smoke_subtitle">Phase 3 — RootService &amp; Dolby Probe</string>
     <string name="status_probing">Connecting to RootService…</string>
-    <string name="status_root_ok">RootService Active</string>
     <string name="status_root_error">RootService Error</string>
-    <string name="label_root_identity">Root Process</string>
-    <string name="label_selinux">SELinux Context</string>
-    <string name="label_dax_version">Dolby DAX Version</string>
-    <string name="label_xml_path">Active XML Config</string>
-    <string name="label_overlay_source">Config Base</string>
-    <string name="label_sqlite_db">SQLite Cache</string>
+
+    <string name="nav_dashboard">Overview</string>
+    <string name="nav_tuner">Tuner</string>
+    <string name="nav_presets">Presets</string>
+    <string name="nav_inspector">Inspector</string>
+
+    <string name="dashboard_pending_changes">Pending edits: %1$d • Overlay: %2$s</string>
+    <string name="overlay_active">Active</string>
+    <string name="overlay_inactive">Not installed</string>
+
+    <string name="conflict_title">External Module Override Detected</string>
+    <string name="conflict_body">Module \"%1$s\" (%2$s) overrode your committed DaxTune XML. Re-commit or adjust module load order.</string>
+
+    <string name="label_config_layer">Active Config Layer</string>
     <string name="base_oem_stock">OEM Stock (unmodified)</string>
-    <string name="action_refresh">Refresh Probe</string>
+    <string name="layer_on_top_of">Over %1$s</string>
+    <string name="layer_pure_oem">Pure OEM Stock</string>
+    <string name="golden_backup_ready">Golden Stock Snapshot: protected</string>
+    <string name="golden_backup_pending">Golden Stock Snapshot: creating…</string>
+
+    <string name="action_commit">Commit Overlay</string>
+    <string name="action_panic_restore">Panic Restore</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_save">Save</string>
+    <string name="action_import">Import</string>
+    <string name="action_apply">Apply</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_copy_json">Copy JSON</string>
+    <string name="action_remove_overlay">Uninstall zz_daxtune_overlay</string>
+
+    <string name="expert_mode_title">Expert Mode (Hardware Risk)</string>
+    <string name="expert_mode_desc">Unlocks speaker protection (regulator-tuning), extended DSP gain limits, and Raw Inspector.</string>
+    <string name="expert_dialog_title">Unlock Expert Mode?</string>
+    <string name="expert_dialog_body">Disabling or misconfiguring speaker protection (regulator-tuning) or setting extreme gain boosts can physically damage device speakers. Continue at your own risk?</string>
+    <string name="expert_dialog_confirm">Unlock</string>
+
+    <string name="live_preview_title">Live Preview (No Dropout)</string>
+    <string name="live_preview_ready">AudioEffect DAP direct IPC ready</string>
+    <string name="endpoint_speaker">Speaker</string>
+    <string name="endpoint_headphone">Headphones / BT</string>
+    <string name="cat_eq">EQ</string>
+    <string name="cat_optimizer">Optimizer</string>
+    <string name="cat_bass">Bass</string>
+    <string name="cat_dynamics">Dynamics</string>
+    <string name="cat_regulator">Regulator</string>
+    <string name="link_lr_channels">Link L+R</string>
+    <string name="regulator_warning_banner">HARDWARE RISK: Speaker protection thresholds</string>
+
+    <string name="preset_save_title">Save Preset</string>
+    <string name="preset_name_hint">Preset name</string>
+    <string name="preset_import_title">Import Portable Diff Preset</string>
+    <string name="diff_section_title">Changes vs Base (%1$d)</string>
+    <string name="diff_empty">No modifications yet.</string>
+    <string name="saved_presets_title">Saved Presets</string>
+    <string name="saved_presets_empty">No saved presets yet.</string>
+
+    <string name="inspector_env_title">Dolby Stack Diagnostics</string>
+    <string name="inspector_tee_title">Live DSP Monitor (dap.param.tee)</string>
+    <string name="inspector_tee_desc">Temporarily enables vendor.dolby.dap.param.tee=2 while audio plays to verify real DSP parameters in logcat, then resets to 0.</string>
+    <string name="inspector_tee_capture">Capture Live DSP Dump</string>
+    <string name="inspector_tee_running">Capturing DSP parameters…</string>
+    <string name="inspector_tee_empty">No frames captured — start audio playback and tap Capture again.</string>
 </resources>

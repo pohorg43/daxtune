@@ -1,15 +1,68 @@
 <resources>
     <string name="app_name">DaxTune</string>
-    <string name="smoke_subtitle">Фаза 3 — Проверка RootService и Dolby</string>
     <string name="status_probing">Подключение к RootService…</string>
-    <string name="status_root_ok">RootService активен</string>
     <string name="status_root_error">Ошибка RootService</string>
-    <string name="label_root_identity">Root-процесс</string>
-    <string name="label_selinux">Контекст SELinux</string>
-    <string name="label_dax_version">Версия Dolby DAX</string>
-    <string name="label_xml_path">Активный XML-конфиг</string>
-    <string name="label_overlay_source">База конфига</string>
-    <string name="label_sqlite_db">SQLite-кэш</string>
+
+    <string name="nav_dashboard">Обзор</string>
+    <string name="nav_tuner">Настройка</string>
+    <string name="nav_presets">Пресеты</string>
+    <string name="nav_inspector">Инспектор</string>
+
+    <string name="dashboard_pending_changes">Правок: %1$d • Оверлей: %2$s</string>
+    <string name="overlay_active">Активен</string>
+    <string name="overlay_inactive">Не установлен</string>
+
+    <string name="conflict_title">Обнаружено перекрытие сторонним модулем</string>
+    <string name="conflict_body">Модуль «%1$s» (%2$s) перекрыл ваш коммит DaxTune. Перепримените оверлей или проверьте порядок модулей.</string>
+
+    <string name="label_config_layer">Активный слой конфига</string>
     <string name="base_oem_stock">Сток OEM (без оверлея)</string>
-    <string name="action_refresh">Обновить проверку</string>
+    <string name="layer_on_top_of">Поверх %1$s</string>
+    <string name="layer_pure_oem">Чистый сток OEM</string>
+    <string name="golden_backup_ready">Golden Stock Бэкап: защищён</string>
+    <string name="golden_backup_pending">Golden Stock Бэкап: создание…</string>
+
+    <string name="action_commit">Применить (Модуль)</string>
+    <string name="action_panic_restore">Сброс (Panic)</string>
+    <string name="action_refresh">Обновить</string>
+    <string name="action_save">Сохранить</string>
+    <string name="action_import">Импорт</string>
+    <string name="action_apply">Применить</string>
+    <string name="action_delete">Удалить</string>
+    <string name="action_cancel">Отмена</string>
+    <string name="action_copy_json">Копировать JSON</string>
+    <string name="action_remove_overlay">Удалить модуль zz_daxtune_overlay</string>
+
+    <string name="expert_mode_title">Режим эксперта (Риск для динамиков)</string>
+    <string name="expert_mode_desc">Открывает защиту динамика (regulator-tuning), расширенные лимиты усиления и Raw Inspector.</string>
+    <string name="expert_dialog_title">Включить режим эксперта?</string>
+    <string name="expert_dialog_body">Отключение или неверная настройка regulator-tuning и экстремальное усиление могут физически повредить динамики смартфона. Продолжить на свой страх и риск?</string>
+    <string name="expert_dialog_confirm">Разблокировать</string>
+
+    <string name="live_preview_title">Live Preview (без обрыва звука)</string>
+    <string name="live_preview_ready">Прямой IPC AudioEffect DAP готов</string>
+    <string name="endpoint_speaker">Динамик</string>
+    <string name="endpoint_headphone">Наушники / BT</string>
+    <string name="cat_eq">Эквалайзер</string>
+    <string name="cat_optimizer">АЧХ (Optimizer)</string>
+    <string name="cat_bass">Бас и объём</string>
+    <string name="cat_dynamics">Динамика</string>
+    <string name="cat_regulator">Защита (Regulator)</string>
+    <string name="link_lr_channels">Связать L+R</string>
+    <string name="regulator_warning_banner">АППАРАТНЫЙ РИСК: пороги защиты динамика</string>
+
+    <string name="preset_save_title">Сохранить пресет</string>
+    <string name="preset_name_hint">Название пресета</string>
+    <string name="preset_import_title">Импорт diff-пресета (JSON)</string>
+    <string name="diff_section_title">Отличия от базы (%1$d)</string>
+    <string name="diff_empty">Пока нет изменений.</string>
+    <string name="saved_presets_title">Сохранённые пресеты</string>
+    <string name="saved_presets_empty">Пресеты ещё не сохранены.</string>
+
+    <string name="inspector_env_title">Диагностика стека Dolby</string>
+    <string name="inspector_tee_title">Live-монитор DSP (dap.param.tee)</string>
+    <string name="inspector_tee_desc">Временно включает vendor.dolby.dap.param.tee=2 во время воспроизведения для перехвата реально применённых DSP-параметров из logcat и сразу сбрасывает в 0.</string>
+    <string name="inspector_tee_capture">Снять дамп DSP</string>
+    <string name="inspector_tee_running">Захват параметров DSP…</string>
+    <string name="inspector_tee_empty">Кадры не захвачены — запустите воспроизведение музыки и нажмите снова.</string>
 </resources>
