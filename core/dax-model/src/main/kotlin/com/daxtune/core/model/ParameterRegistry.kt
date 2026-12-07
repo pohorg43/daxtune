@@ -44,6 +44,9 @@ object ParameterRegistry {
     val FOURCC_VBMF = DaxScale.fourccLe("vbmf")
     val FOURCC_VBMX = DaxScale.fourccLe("vbmx")
     val FOURCC_ARSA = DaxScale.fourccLe("arsa")
+    val FOURCC_VBON = DaxScale.fourccLe("vbon")
+    val FOURCC_VBM = DaxScale.fourccLe("vbm")
+    val FOURCC_DOM = DaxScale.fourccLe("dom")
 
     val specs: List<ParameterSpec> = listOf(
         // === EQUALIZER ===
@@ -236,7 +239,7 @@ object ParameterRegistry {
         ),
         ParameterSpec(
             xmlTag = "virtual-bass-process-enable",
-            fourcc = 0, // Translated by VirtualBassTranslator in libdlbdsservice_sp.so
+            fourcc = FOURCC_VBON, // Verified in VirtualBassEnableTranslator + DlbEffectDap (resets DAP VB engine)
             scope = ParamScope.PROFILE_ENDPOINT,
             category = ParamCategory.BASS_AND_VIRTUALIZER,
             unit = ParamUnit.BOOLEAN,
@@ -354,7 +357,7 @@ object ParameterRegistry {
         ),
         ParameterSpec(
             xmlTag = "virtualizer-enable",
-            fourcc = 0, // XML-managed via VirtualizerTranslator
+            fourcc = FOURCC_DOM, // Translated via OutputModeTranslator -> `dom` [enable, endpoint, orientation, ...mix_matrix]
             scope = ParamScope.PROFILE_ENDPOINT,
             category = ParamCategory.BASS_AND_VIRTUALIZER,
             unit = ParamUnit.BOOLEAN,

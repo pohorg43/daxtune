@@ -170,7 +170,9 @@ data class DaxTuning(
     val deviceRefs: List<DeviceTuningRef>,
     val optimizerBands: List<OptimizerBand>,
     val regulatorBands: List<RegulatorBand>,
-    val params: Map<String, RawParamEntry>
+    val params: Map<String, RawParamEntry>,
+    /** Flattened mix_matrix ints from `<output-mode><mix_matrix><element value="..."/>` for live `dom`. */
+    val outputMixMatrix: List<Int> = emptyList()
 ) {
     fun getBool(tag: String, default: Boolean = false): Boolean =
         params[tag]?.value?.let { it.equals("true", ignoreCase = true) || it == "1" } ?: default

@@ -147,13 +147,49 @@ object DapEffectPacketEncoder {
         return ParamCommand(audioDevice, ParameterRegistry.FOURCC_RSSA, arr)
     }
 
-    fun endpointTypeToAudioDevices(endpointType: String): List<Int> = when (endpointType.lowercase()) {
-        "speaker", "internal_speaker" -> listOf(
-            AUDIO_DEVICE_OUT_DEFAULT,
-            AUDIO_DEVICE_OUT_SPEAKER
-        )
+    /** `arsa`: [nCh=2, v0, v1, v2, v3] verified live in DlbDap2Process: setParam(arsa = #5[2, 96, 108, 0, 0]). */
+    fun encodeRegulatorStressAmount(audioDevice: Int, values: List<Int>): ParamCommand {
+        val arr = IntArray(1 + values.size)
+        arr[0] = 2
+        for (i in values.indices) arr[1 + i] = values[i]
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_ARSA, arr)
+    }
+
+    /**
+     * `dom`: Verified in OutputModeTranslator::dapTranslate + live DlbDap2Process:
+     *   Speaker:   [virtualizerEnable, 0, if (monoDevice) 0 else 1, ...mixMatrix] (95 ints on OPLUS speaker)
+     *   Headphone: [virtualizerEnable, 1, 0] (3 ints)
+     */
+    fun encodeOutputMode(
+        audioDevice: Int,
+        virtualizerEnabled: Boolean,
+        endpointType: String,
+        monoDevice: Boolean,
+        mixMatrix: List<Int>
+    ): ParamCommand {
+        val en = if (virtualizerEnabled) 1 else 0
+        val isSpeaker = endpointType.equals("speaker", ignoreCase = true) ||
+            endpointType.equals("internal_speaker", ignoreCase = true)
+        val arr = if (isSpeaker) {
+            IntArray(3 + mixMatrix.size).apply {
+                this[0] = en
+                this[1] = 0
+                this[2] = if (monoDevice) 0 else 1
+                for (i in mixMatrix.indices) this[3 + i] = mixMatrix[i]
+            }
+        } else {
+            intArrayOf(en, 1, 0)
+        }
+        return ParamCommand(audioDevice, ParameterRegistry.FOURCC_DOM, arr)
+    }
+
+    /** Global profile/GEQ parameters live under AUDIO_DEVICE_OUT_DEFAULT (0x40000000), matching libdlbdsservice_sp.so. */
+    fun profileGlobalDevices(): List<Int> = listOf(AUDIO_DEVICE_OUT_DEFAULT)
+
+    /** Endpoint & tuning parameters live under concrete audio_devices_t masks so 0x40000000 is never polluted. */
+    fun endpointOnlyDevices(endpointType: String): List<Int> = when (endpointType.lowercase()) {
+        "speaker", "internal_speaker" -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
         "headphone" -> listOf(
-            AUDIO_DEVICE_OUT_DEFAULT,
             AUDIO_DEVICE_OUT_WIRED_HEADPHONE,
             AUDIO_DEVICE_OUT_WIRED_HEADSET,
             AUDIO_DEVICE_OUT_BLUETOOTH_A2DP,
@@ -163,16 +199,17 @@ object DapEffectPacketEncoder {
             AUDIO_DEVICE_OUT_BLE_HEADSET
         )
         "bluetooth" -> listOf(
-            AUDIO_DEVICE_OUT_DEFAULT,
             AUDIO_DEVICE_OUT_BLUETOOTH_A2DP,
             AUDIO_DEVICE_OUT_BLUETOOTH_A2DP_HEADPHONES,
             AUDIO_DEVICE_OUT_BLE_HEADSET
         )
         "usb" -> listOf(
-            AUDIO_DEVICE_OUT_DEFAULT,
             AUDIO_DEVICE_OUT_USB_HEADSET,
             AUDIO_DEVICE_OUT_USB_DEVICE
         )
-        else -> listOf(AUDIO_DEVICE_OUT_DEFAULT, AUDIO_DEVICE_OUT_SPEAKER)
+        else -> listOf(AUDIO_DEVICE_OUT_SPEAKER)
     }
+
+    fun endpointTypeToAudioDevices(endpointType: String): List<Int> =
+        listOf(AUDIO_DEVICE_OUT_DEFAULT) + endpointOnlyDevices(endpointType)
 }

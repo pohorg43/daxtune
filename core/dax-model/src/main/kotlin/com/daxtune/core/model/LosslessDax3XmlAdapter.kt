@@ -251,6 +251,7 @@ class LosslessDax3XmlAdapter : DaxConfigAdapter {
 
         val optimizerBands = mutableListOf<OptimizerBand>()
         val regulatorBands = mutableListOf<RegulatorBand>()
+        val outputMixMatrix = mutableListOf<Int>()
         val params = linkedMapOf<String, RawParamEntry>()
 
         val data = firstChildElement(el, "data")
@@ -282,6 +283,19 @@ class LosslessDax3XmlAdapter : DaxConfigAdapter {
                             }
                         }
                     }
+                    "output-mode" -> {
+                        val mixEl = firstChildElement(child, "mix_matrix")
+                        if (mixEl != null) {
+                            for (elNode in childElements(mixEl)) {
+                                if (elNode.tagName == "element") {
+                                    elNode.getAttribute("value").split(",")
+                                        .mapNotNull { it.trim().toIntOrNull() }
+                                        .forEach { outputMixMatrix += it }
+                                }
+                            }
+                        }
+                        params[child.tagName] = elementToRawParam(child)
+                    }
                     else -> {
                         params[child.tagName] = elementToRawParam(child)
                     }
@@ -299,7 +313,8 @@ class LosslessDax3XmlAdapter : DaxConfigAdapter {
             deviceRefs = deviceRefs,
             optimizerBands = optimizerBands,
             regulatorBands = regulatorBands,
-            params = params
+            params = params,
+            outputMixMatrix = outputMixMatrix
         )
     }
 

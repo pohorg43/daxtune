@@ -341,13 +341,14 @@ class DaxTuneController(context: Context) {
                 ?.endpoints?.get(selectedEndpoint)
                 ?.getBool("graphic-equalizer-enable") ?: true
             val geonFourcc = ParameterRegistry.findByTag("graphic-equalizer-enable")?.fourcc ?: 0
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
             val cmds = buildList {
-                for (dev in devices) {
-                    if (geqEnabled && geonFourcc != 0) {
+                DapEffectPacketEncoder.profileGlobalDevices().forEach { dev ->
+                    add(DapEffectPacketEncoder.encodeGeqBands(dev, preset.bands))
+                }
+                if (geqEnabled && geonFourcc != 0) {
+                    DapEffectPacketEncoder.endpointOnlyDevices(selectedEndpoint).forEach { dev ->
                         add(DapEffectPacketEncoder.encodeScalar(dev, geonFourcc, 1))
                     }
-                    add(DapEffectPacketEncoder.encodeGeqBands(dev, preset.bands))
                 }
             }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
@@ -370,7 +371,7 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, tuning.optimizerBands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -399,7 +400,7 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeRegulatorBands(dev, tuning.regulatorBands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -431,8 +432,15 @@ class DaxTuneController(context: Context) {
                 else -> finalValue.toIntOrNull() ?: return
             }
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            val cmds = buildList {
+                for (dev in devices) {
+                    if (xmlTag == "virtual-bass-mode" && intVal > 0) {
+                        add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBON, 1))
+                    }
+                    add(DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal))
+                }
+            }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -455,8 +463,14 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, clamped.toIntArray()) }
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            val cmds = devices.map { dev ->
+                if (xmlTag == "regulator-stress-amount") {
+                    DapEffectPacketEncoder.encodeRegulatorStressAmount(dev, clamped)
+                } else {
+                    DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, clamped.toIntArray())
+                }
+            }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -484,7 +498,7 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, wireOrderedValues) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -507,7 +521,7 @@ class DaxTuneController(context: Context) {
         workingDocument = doc.copy(tunings = updatedTunings)
 
         if (livePreviewEnabled) {
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeBassMbdrcTuning(dev, newBands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -533,7 +547,7 @@ class DaxTuneController(context: Context) {
 
         if (livePreviewEnabled) {
             val tuning = updatedTunings.firstOrNull { it.name == tuningName } ?: return
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeSibilanceAmounts(dev, clampedL, clampedR) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -563,7 +577,7 @@ class DaxTuneController(context: Context) {
                 finalValue.equals("false", true) -> 0
                 else -> finalValue.toIntOrNull() ?: return
             }
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
+            val devices = DapEffectPacketEncoder.profileGlobalDevices()
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -633,7 +647,7 @@ class DaxTuneController(context: Context) {
 
         val ieonFourcc = ParameterRegistry.findByTag("ieq-enable")?.fourcc ?: 0
         val ieaFourcc = ParameterRegistry.findByTag("ieq-amount")?.fourcc ?: 0
-        val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
+        val devices = DapEffectPacketEncoder.endpointOnlyDevices(endpointId)
         val cmds = buildList {
             for (dev in devices) {
                 if (preset != null && ieqEnabled) {
@@ -673,18 +687,66 @@ class DaxTuneController(context: Context) {
         }
         workingDocument = doc.copy(profiles = updatedProfiles)
 
-        if (livePreviewEnabled && (xmlTag == "ieq-enable" || xmlTag == "ieq-amount")) {
-            sendIeqFullSync(profileId, endpointId)
-            return
+        if (!livePreviewEnabled) return
+
+        val devices = DapEffectPacketEncoder.endpointOnlyDevices(endpointId)
+        val activeTuning = workingDocument?.tunings?.firstOrNull { it.name == selectedTuningName }
+            ?: workingDocument?.tunings?.firstOrNull { it.endpointType == endpointId }
+
+        when (xmlTag) {
+            "ieq-enable", "ieq-amount" -> {
+                sendIeqFullSync(profileId, endpointId)
+                return
+            }
+            "virtual-bass-process-enable" -> {
+                val enabled = finalValue.equals("true", true) || finalValue == "1"
+                val vbMode = if (enabled) (activeTuning?.getInt("virtual-bass-mode", 3) ?: 3).coerceAtLeast(1) else 0
+                val cmds = buildList {
+                    for (dev in devices) {
+                        add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBON, if (enabled) 1 else 0))
+                        add(DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBM, vbMode))
+                    }
+                }
+                sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+                return
+            }
+            "virtualizer-enable" -> {
+                val enabled = finalValue.equals("true", true) || finalValue == "1"
+                val mono = activeTuning?.monoDevice ?: false
+                val mix = activeTuning?.outputMixMatrix.orEmpty()
+                val cmds = devices.map { dev ->
+                    DapEffectPacketEncoder.encodeOutputMode(dev, enabled, endpointId, mono, mix)
+                }
+                sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+                return
+            }
+            "bass-enhancer-enable" -> {
+                val enabled = finalValue.equals("true", true) || finalValue == "1"
+                val beonFc = ParameterRegistry.findByTag("bass-enhancer-enable")?.fourcc ?: 0
+                val bebFc = ParameterRegistry.findByTag("bass-enhancer-boost")?.fourcc ?: 0
+                val becfFc = ParameterRegistry.findByTag("bass-enhancer-cutoff-frequency")?.fourcc ?: 0
+                val bewFc = ParameterRegistry.findByTag("bass-enhancer-width")?.fourcc ?: 0
+                val cmds = buildList {
+                    for (dev in devices) {
+                        if (enabled && activeTuning != null) {
+                            if (bebFc != 0) add(DapEffectPacketEncoder.encodeScalar(dev, bebFc, activeTuning.getInt("bass-enhancer-boost", 112)))
+                            if (becfFc != 0) add(DapEffectPacketEncoder.encodeScalar(dev, becfFc, activeTuning.getInt("bass-enhancer-cutoff-frequency", 105)))
+                            if (bewFc != 0) add(DapEffectPacketEncoder.encodeScalar(dev, bewFc, activeTuning.getInt("bass-enhancer-width", 2)))
+                        }
+                        if (beonFc != 0) add(DapEffectPacketEncoder.encodeScalar(dev, beonFc, if (enabled) 1 else 0))
+                    }
+                }
+                if (cmds.isNotEmpty()) sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+                return
+            }
         }
 
-        if (livePreviewEnabled && spec != null && spec.fourcc != 0) {
+        if (spec != null && spec.fourcc != 0) {
             val intVal = when {
                 finalValue.equals("true", true) -> 1
                 finalValue.equals("false", true) -> 0
                 else -> finalValue.toIntOrNull() ?: return
             }
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(endpointId)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -697,8 +759,9 @@ class DaxTuneController(context: Context) {
         val updated = doc.geqPresets.map { if (it.id == presetId) basePreset else it }
         workingDocument = doc.copy(geqPresets = updated)
         if (livePreviewEnabled) {
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
-            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeGeqBands(dev, basePreset.bands) }
+            val cmds = DapEffectPacketEncoder.profileGlobalDevices().map { dev ->
+                DapEffectPacketEncoder.encodeGeqBands(dev, basePreset.bands)
+            }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
@@ -712,7 +775,7 @@ class DaxTuneController(context: Context) {
         }
         workingDocument = doc.copy(tunings = updated)
         if (livePreviewEnabled) {
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(baseTuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(baseTuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, baseTuning.optimizerBands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
@@ -728,33 +791,165 @@ class DaxTuneController(context: Context) {
         }
         workingDocument = doc.copy(tunings = updated)
         if (livePreviewEnabled) {
-            val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(baseTuning.endpointType)
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(baseTuning.endpointType)
             val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeRegulatorBands(dev, baseTuning.regulatorBands) }
             sendLive(DapEffectPacketEncoder.encodePacket(cmds))
         }
     }
 
     /**
-     * Instant Panic Restore: reverts working state to base and pushes base curves live to DSP.
+     * Full Live DSP Sync: pushes EVERY active profile, endpoint, GEQ, IEQ, virtualizer (`dom`),
+     * virtual bass (`vbon`/`vbm`), bass MBDRC, sibilance, optimizer, and tuning parameter from [doc]
+     * to `libswdap_sp.so` in one atomic transaction (mirrors `DapController::onSelectedProfileChanged`).
+     */
+    private fun pushFullDocumentLive(doc: DaxDocument) {
+        val cmds = mutableListOf<DapEffectPacketEncoder.ParamCommand>()
+        val globalDevs = DapEffectPacketEncoder.profileGlobalDevices()
+        val epDevs = DapEffectPacketEncoder.endpointOnlyDevices(selectedEndpoint)
+        val profile = doc.profiles.firstOrNull { it.id == selectedProfileId }
+        val ep = profile?.endpoints?.get(selectedEndpoint)
+        val tuning = doc.tunings.firstOrNull { it.name == selectedTuningName }
+            ?: doc.tunings.firstOrNull { it.endpointType == selectedEndpoint }
+
+        // 1. Virtual Bass process enable FIRST (changing vbon resets DAP engine & replays cache)
+        if (ep != null) {
+            val vbEn = ep.getBool("virtual-bass-process-enable")
+            epDevs.forEach { dev ->
+                cmds += DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBON, if (vbEn) 1 else 0)
+            }
+        }
+
+        // 2. Profile-global params & GEQ -> AUDIO_DEVICE_OUT_DEFAULT (0x40000000)
+        if (profile != null) {
+            for ((tag, entry) in profile.params) {
+                val spec = ParameterRegistry.findByTag(tag) ?: continue
+                if (spec.fourcc == 0) continue
+                val intVal = when {
+                    entry.value.equals("true", true) -> 1
+                    entry.value.equals("false", true) -> 0
+                    else -> entry.value.toIntOrNull() ?: continue
+                }
+                globalDevs.forEach { dev -> cmds += DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            }
+        }
+        doc.geqPresets.firstOrNull { it.id == selectedProfileId }?.let { geq ->
+            globalDevs.forEach { dev -> cmds += DapEffectPacketEncoder.encodeGeqBands(dev, geq.bands) }
+        }
+
+        // 3. Profile-endpoint params + IEQ + Output Mode (virtualizer `dom`) -> concrete endpoint devices
+        if (ep != null) {
+            val vbEn = ep.getBool("virtual-bass-process-enable")
+            val virtEn = ep.getBool("virtualizer-enable")
+            val ieqEn = ep.getBool("ieq-enable")
+            val ieqPreset = doc.ieqPresets.firstOrNull { it.id == ep.selectedIeqPresetId }
+                ?: doc.ieqPresets.firstOrNull()
+
+            for ((tag, entry) in ep.params) {
+                if (tag == "virtual-bass-process-enable" || tag == "virtualizer-enable") continue
+                val spec = ParameterRegistry.findByTag(tag) ?: continue
+                if (spec.fourcc == 0) continue
+                val intVal = when {
+                    entry.value.equals("true", true) -> 1
+                    entry.value.equals("false", true) -> 0
+                    else -> entry.value.toIntOrNull() ?: continue
+                }
+                epDevs.forEach { dev -> cmds += DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal) }
+            }
+            if (ieqPreset != null) {
+                epDevs.forEach { dev -> cmds += DapEffectPacketEncoder.encodeIeqBands(dev, ieqPreset.bands) }
+            }
+            epDevs.forEach { dev ->
+                cmds += DapEffectPacketEncoder.encodeOutputMode(
+                    audioDevice = dev,
+                    virtualizerEnabled = virtEn,
+                    endpointType = selectedEndpoint,
+                    monoDevice = tuning?.monoDevice ?: false,
+                    mixMatrix = tuning?.outputMixMatrix.orEmpty()
+                )
+                val vbMode = if (vbEn) (tuning?.getInt("virtual-bass-mode", 3) ?: 3) else 0
+                cmds += DapEffectPacketEncoder.encodeScalar(dev, ParameterRegistry.FOURCC_VBM, vbMode)
+                if (!ieqEn) {
+                    val ieonFc = ParameterRegistry.findByTag("ieq-enable")?.fourcc ?: 0
+                    if (ieonFc != 0) cmds += DapEffectPacketEncoder.encodeScalar(dev, ieonFc, 0)
+                }
+            }
+        }
+
+        // 4. All active tuning params (curves, MBDRC, sibilance, virtual bass, virtualizer angles, regulator)
+        if (tuning != null) {
+            val tDevs = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            tDevs.forEach { dev ->
+                if (tuning.optimizerBands.isNotEmpty()) {
+                    cmds += DapEffectPacketEncoder.encodeAudioOptimizerBands(dev, tuning.optimizerBands)
+                }
+                if (tuning.regulatorBands.isNotEmpty()) {
+                    cmds += DapEffectPacketEncoder.encodeRegulatorBands(dev, tuning.regulatorBands)
+                }
+                val mbdrc = tuning.getBassMbdrcBands()
+                if (mbdrc.isNotEmpty()) {
+                    cmds += DapEffectPacketEncoder.encodeBassMbdrcTuning(dev, mbdrc)
+                }
+                val sibL = tuning.getIntList("regulator-sibilance-suppress-amounts-left")
+                val sibR = tuning.getIntList("regulator-sibilance-suppress-amounts-right")
+                if (sibL.size == 6 && sibR.size == 6) {
+                    cmds += DapEffectPacketEncoder.encodeSibilanceAmounts(dev, sibL, sibR)
+                }
+                val stress = tuning.getIntList("regulator-stress-amount")
+                if (stress.isNotEmpty()) {
+                    cmds += DapEffectPacketEncoder.encodeRegulatorStressAmount(dev, stress)
+                }
+                val srcLow = tuning.getAttrInt("virtual-bass-src-freqs", "frequency_low", -1)
+                val srcHigh = tuning.getAttrInt("virtual-bass-src-freqs", "frequency_high", -1)
+                if (srcLow >= 0 && srcHigh >= 0) {
+                    cmds += DapEffectPacketEncoder.encodeIntArray(dev, ParameterRegistry.FOURCC_VBSF, intArrayOf(srcLow, srcHigh))
+                }
+                val mixLow = tuning.getAttrInt("virtual-bass-mix-freqs", "frequency_low", -1)
+                val mixHigh = tuning.getAttrInt("virtual-bass-mix-freqs", "frequency_high", -1)
+                if (mixLow >= 0 && mixHigh >= 0) {
+                    cmds += DapEffectPacketEncoder.encodeIntArray(dev, ParameterRegistry.FOURCC_VBMF, intArrayOf(mixLow, mixHigh))
+                }
+                if (tuning.params.containsKey("virtual-bass-subgains")) {
+                    val h2 = tuning.getAttrInt("virtual-bass-subgains", "harmonic_2", -6)
+                    val h3 = tuning.getAttrInt("virtual-bass-subgains", "harmonic_3", -30)
+                    val h4 = tuning.getAttrInt("virtual-bass-subgains", "harmonic_4", -192)
+                    cmds += DapEffectPacketEncoder.encodeIntArray(dev, ParameterRegistry.FOURCC_VBHG, intArrayOf(h2, h3, h4))
+                }
+                for ((tag, entry) in tuning.params) {
+                    if (tag in setOf(
+                            "virtual-bass-mode", "bass-mbdrc-tuning", "regulator-stress-amount",
+                            "regulator-sibilance-suppress-amounts-left", "regulator-sibilance-suppress-amounts-right",
+                            "virtual-bass-src-freqs", "virtual-bass-mix-freqs", "virtual-bass-subgains"
+                        )
+                    ) continue
+                    val spec = ParameterRegistry.findByTag(tag) ?: continue
+                    if (spec.fourcc == 0) continue
+                    if (spec.unit == com.daxtune.core.model.ParamUnit.INT_ARRAY) {
+                        val arr = tuning.getIntList(tag)
+                        if (arr.isNotEmpty()) cmds += DapEffectPacketEncoder.encodeIntArray(dev, spec.fourcc, arr.toIntArray())
+                    } else {
+                        val intVal = when {
+                            entry.value.equals("true", true) -> 1
+                            entry.value.equals("false", true) -> 0
+                            else -> entry.value.toIntOrNull() ?: continue
+                        }
+                        cmds += DapEffectPacketEncoder.encodeScalar(dev, spec.fourcc, intVal)
+                    }
+                }
+            }
+        }
+
+        if (cmds.isNotEmpty()) {
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    /**
+     * Instant Panic Restore: reverts working state to base and pushes ALL base DSP params live.
      */
     fun panicRestoreLive() {
         val base = baseDocument ?: return
         workingDocument = base
-        val cmds = mutableListOf<DapEffectPacketEncoder.ParamCommand>()
-        val devices = DapEffectPacketEncoder.endpointTypeToAudioDevices(selectedEndpoint)
-        base.geqPresets.firstOrNull { it.id == selectedProfileId }?.let { geq ->
-            devices.forEach { cmds += DapEffectPacketEncoder.encodeGeqBands(it, geq.bands) }
-        }
-        base.tunings.firstOrNull { it.name == selectedTuningName }?.let { tuning ->
-            val tDevs = DapEffectPacketEncoder.endpointTypeToAudioDevices(tuning.endpointType)
-            tDevs.forEach {
-                cmds += DapEffectPacketEncoder.encodeAudioOptimizerBands(it, tuning.optimizerBands)
-                cmds += DapEffectPacketEncoder.encodeRegulatorBands(it, tuning.regulatorBands)
-            }
-        }
-        if (cmds.isNotEmpty()) {
-            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
-        }
+        pushFullDocumentLive(base)
         statusBanner = "Restored working DSP parameters to base"
     }
 
@@ -827,9 +1022,13 @@ class DaxTuneController(context: Context) {
     fun applyPreset(patch: SemanticPatch) {
         val baseRaw = if (useOemStockAsBase && !oemStockXmlRaw.isNullOrBlank()) oemStockXmlRaw!! else activeXmlRaw ?: return
         val patchedXml = xmlAdapter.applyPatchLossless(baseRaw, patch)
-        workingDocument = runCatching { xmlAdapter.parse(patchedXml) }.getOrElse {
+        val parsed = runCatching { xmlAdapter.parse(patchedXml) }.getOrElse {
             statusBanner = "Preset apply failed: ${it.message}"
             return
+        }
+        workingDocument = parsed
+        if (livePreviewEnabled) {
+            pushFullDocumentLive(parsed)
         }
         statusBanner = "Applied preset '${patch.name}' (${patch.entries.size} params)"
     }

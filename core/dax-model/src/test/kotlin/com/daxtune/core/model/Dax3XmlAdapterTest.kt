@@ -175,6 +175,33 @@ class Dax3XmlAdapterTest {
         assertEquals(20, speakerMusic.regulatorBands.size)
         assertEquals(112, speakerMusic.getInt("bass-enhancer-boost"))
 
+        // Verify output-mode mix_matrix (92 ints) -> `dom` (95 ints on speaker, 3 ints on headphone)
+        assertEquals(92, speakerMusic.outputMixMatrix.size)
+        val domSpeaker = DapEffectPacketEncoder.encodeOutputMode(
+            DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER,
+            virtualizerEnabled = true,
+            endpointType = "speaker",
+            monoDevice = speakerMusic.monoDevice,
+            mixMatrix = speakerMusic.outputMixMatrix
+        )
+        assertEquals(95, domSpeaker.values.size)
+        assertEquals(1, domSpeaker.values[0])
+        assertEquals(0, domSpeaker.values[1])
+        assertEquals(1, domSpeaker.values[2])
+        val domHp = DapEffectPacketEncoder.encodeOutputMode(
+            DapEffectPacketEncoder.AUDIO_DEVICE_OUT_WIRED_HEADPHONE,
+            virtualizerEnabled = false,
+            endpointType = "headphone",
+            monoDevice = false,
+            mixMatrix = emptyList()
+        )
+        assertEquals(listOf(0, 1, 0), domHp.values.toList())
+        val arsaCmd = DapEffectPacketEncoder.encodeRegulatorStressAmount(
+            DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER,
+            speakerMusic.getIntList("regulator-stress-amount")
+        )
+        assertEquals(listOf(2, 96, 108, 0, 0), arsaCmd.values.toList())
+
         // Verify Bass MBDRC (8 bands x 10 ints = 80 ints) & multi-attribute Virtual Bass params
         val mbdrcBands = speakerMusic.getBassMbdrcBands()
         assertEquals(8, mbdrcBands.size)
