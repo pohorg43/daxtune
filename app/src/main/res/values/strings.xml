@@ -17,13 +17,13 @@
     <string name="theme_system">System</string>
     <string name="theme_dark">Dark</string>
     <string name="theme_light">Light</string>
-    <string name="settings_dynamic_color">Dynamic Color (Monet)</string>
-    <string name="settings_dynamic_color_desc">Match system wallpaper palette on Android 12+.</string>
+    <string name="settings_dynamic_color">Dynamic Color</string>
+    <string name="settings_dynamic_color_desc">Match system wallpaper palette.</string>
     <string name="settings_behavior">Audio &amp; Behavior</string>
     <string name="settings_live_default_desc">Apply DSP adjustments immediately via AudioEffect DAP.</string>
     <string name="settings_auto_route">Auto-follow Audio Route</string>
     <string name="settings_auto_route_desc">Automatically switch tuning target when plugging headphones or Bluetooth.</string>
-    <string name="settings_haptics">Taptic Feedback</string>
+    <string name="settings_haptics">Haptic Feedback</string>
     <string name="settings_haptics_desc">Subtle haptic response on sliders, switches, and expressive buttons.</string>
     <string name="settings_safety">Safety &amp; Overlay</string>
     <string name="settings_about">About</string>
@@ -69,13 +69,13 @@
     <string name="action_export">Export</string>
     <string name="action_remove_overlay">Uninstall module</string>
 
-    <string name="expert_mode_title">Expert Mode (Hardware Risk)</string>
+    <string name="expert_mode_title">Expert Mode</string>
     <string name="expert_mode_desc">Unlocks speaker protection (regulator-tuning), extended DSP gain limits, and Raw Inspector.</string>
     <string name="expert_dialog_title">Unlock Expert Mode?</string>
     <string name="expert_dialog_body">Disabling or misconfiguring speaker protection (regulator-tuning) or setting extreme gain boosts can physically damage device speakers. Continue at your own risk?</string>
     <string name="expert_dialog_confirm">Unlock</string>
 
-    <string name="live_preview_title">Live Preview (No Dropout)</string>
+    <string name="live_preview_title">Live Preview</string>
     <string name="live_preview_ready">AudioEffect DAP direct IPC ready</string>
     <string name="endpoint_speaker">Speaker</string>
     <string name="endpoint_headphone">Headphones</string>

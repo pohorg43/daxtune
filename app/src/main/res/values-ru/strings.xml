@@ -17,13 +17,13 @@
     <string name="theme_system">Системная</string>
     <string name="theme_dark">Тёмная</string>
     <string name="theme_light">Светлая</string>
-    <string name="settings_dynamic_color">Динамические цвета (Monet)</string>
-    <string name="settings_dynamic_color_desc">Палитра из обоев системы на Android 12+.</string>
+    <string name="settings_dynamic_color">Динамические цвета</string>
+    <string name="settings_dynamic_color_desc">Палитра из обоев системы.</string>
     <string name="settings_behavior">Звук и поведение</string>
     <string name="settings_live_default_desc">Применять правки DSP мгновенно через AudioEffect DAP.</string>
     <string name="settings_auto_route">Автовыбор аудио-роута</string>
     <string name="settings_auto_route_desc">Автоматически переключать цель тюнинга при подключении наушников или Bluetooth.</string>
-    <string name="settings_haptics">Тактильный отклик (Taptic)</string>
+    <string name="settings_haptics">Тактильный отклик</string>
     <string name="settings_haptics_desc">Лёгкая вибрация при нажатии кнопок, переключателей и ползунков.</string>
     <string name="settings_safety">Безопасность и оверлей</string>
     <string name="settings_about">О приложении</string>
@@ -69,13 +69,13 @@
     <string name="action_export">Экспорт</string>
     <string name="action_remove_overlay">Удалить модуль</string>
 
-    <string name="expert_mode_title">Режим эксперта (Риск для динамиков)</string>
+    <string name="expert_mode_title">Режим эксперта</string>
     <string name="expert_mode_desc">Открывает защиту динамика (regulator-tuning), расширенные лимиты усиления и Raw Inspector.</string>
     <string name="expert_dialog_title">Включить режим эксперта?</string>
     <string name="expert_dialog_body">Отключение или неверная настройка regulator-tuning и экстремальное усиление могут физически повредить динамики смартфона. Продолжить на свой страх и риск?</string>
     <string name="expert_dialog_confirm">Разблокировать</string>
 
-    <string name="live_preview_title">Live Preview (без обрыва звука)</string>
+    <string name="live_preview_title">Live Preview</string>
     <string name="live_preview_ready">Прямой IPC AudioEffect DAP готов</string>
     <string name="endpoint_speaker">Динамик</string>
     <string name="endpoint_headphone">Наушники</string>
