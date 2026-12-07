@@ -1,4 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.android.settings" />
+    </queries>
+
     <application
         android:name=".DaxTuneApp"
         android:allowBackup="false"

@@ -20,7 +20,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -43,7 +42,9 @@ import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.CurvePoint
 import com.daxtune.ui.charts.DspCurveCanvas
+import com.daxtune.ui.components.DolbyRouteAndProfileSelector
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
+import com.daxtune.ui.components.ExpressiveSlider
 import kotlin.math.roundToInt
 
 private enum class TunerSection { EQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
@@ -132,53 +133,19 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            // Endpoint selector
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                listOf("speaker" to R.string.endpoint_speaker, "headphone" to R.string.endpoint_headphone).forEach { (ep, lblRes) ->
-                    FilterChip(
-                        selected = controller.selectedEndpoint == ep,
-                        onClick = { controller.selectEndpointAndTuning(ep) },
-                        shape = RoundedCornerShape(50),
-                        label = { Text(stringResource(lblRes)) }
-                    )
-                }
-            }
-
-            // Profile selector
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                workDoc.profiles.filter { it.group == "default" }.forEach { profile ->
-                    FilterChip(
-                        selected = profile.id == controller.selectedProfileId,
-                        onClick = { controller.selectedProfileId = profile.id },
-                        shape = RoundedCornerShape(50),
-                        label = { Text(profile.name) }
-                    )
-                }
-            }
-
-            // Tuning selector for current endpoint
+            // Clean ColorOS-inspired + M3 Expressive Route, Tuning Sheet & 2x2 Native Dolby Profile Tiles
             val matchingTunings = workDoc.tunings.filter { it.endpointType == controller.selectedEndpoint }
-            if (matchingTunings.size > 1) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    matchingTunings.forEach { t ->
-                        FilterChip(
-                            selected = t.name == controller.selectedTuningName,
-                            onClick = { controller.selectedTuningName = t.name },
-                            shape = RoundedCornerShape(50),
-                            label = { Text(t.name) }
-                        )
-                    }
-                }
-            }
+            DolbyRouteAndProfileSelector(
+                selectedEndpoint = controller.selectedEndpoint,
+                detectedRouteLabel = controller.detectedRouteLabel,
+                selectedProfileId = controller.selectedProfileId,
+                selectedTuningName = controller.selectedTuningName,
+                profiles = workDoc.profiles,
+                matchingTunings = matchingTunings,
+                onSelectEndpoint = { controller.selectEndpointAndTuning(it) },
+                onSelectProfile = { profile -> controller.selectProfileAndMatchTuning(profile.id, profile.name) },
+                onSelectTuning = { controller.selectedTuningName = it }
+            )
         }
 
         when (section) {
@@ -1152,7 +1119,7 @@ private fun SliderParamRow(
                 fontFamily = FontFamily.Monospace
             )
         }
-        Slider(
+        ExpressiveSlider(
             value = rawValue.coerceIn(minRaw, maxRaw).toFloat(),
             onValueChange = { onChanged(it.roundToInt()) },
             valueRange = minRaw.toFloat()..maxRaw.toFloat()

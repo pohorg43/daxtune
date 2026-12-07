@@ -62,7 +62,16 @@
     <string name="live_preview_title">Live Preview (No Dropout)</string>
     <string name="live_preview_ready">AudioEffect DAP direct IPC ready</string>
     <string name="endpoint_speaker">Speaker</string>
-    <string name="endpoint_headphone">Headphones / BT</string>
+    <string name="endpoint_headphone">Headphones</string>
+    <string name="tuner_output_device">Output Device</string>
+    <string name="tuner_active_tuning">Active Tuning</string>
+    <string name="tuner_profile_tiles_title">Dolby Sound Profile</string>
+    <string name="tuner_pick_tuning_title">Select Tuning</string>
+    <string name="profile_dynamic">Smart</string>
+    <string name="profile_movie">Movie</string>
+    <string name="profile_music">Music</string>
+    <string name="profile_game">Game</string>
+    <string name="profile_voice">Voice</string>
     <string name="cat_eq">EQ</string>
     <string name="cat_optimizer">Optimizer</string>
     <string name="cat_bass">Bass</string>

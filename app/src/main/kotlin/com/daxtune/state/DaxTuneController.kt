@@ -269,9 +269,24 @@ class DaxTuneController(context: Context) {
         userManuallySelectedRoute = true
         selectedEndpoint = endpoint
         val doc = workingDocument ?: return
-        val match = doc.tunings.firstOrNull { it.endpointType == endpoint }
+        val activeProfName = doc.profiles.firstOrNull { it.id == selectedProfileId }?.name.orEmpty().lowercase()
+        val matching = doc.tunings.filter { it.endpointType == endpoint }
+        val match = matching.firstOrNull { activeProfName.isNotBlank() && it.name.lowercase().contains(activeProfName) }
+            ?: matching.firstOrNull()
         if (match != null) {
             selectedTuningName = match.name
+        }
+    }
+
+    fun selectProfileAndMatchTuning(profileId: Int, profileName: String) {
+        selectedProfileId = profileId
+        val doc = workingDocument ?: return
+        val key = profileName.lowercase()
+        val matching = doc.tunings.filter { it.endpointType == selectedEndpoint }
+        val matched = matching.firstOrNull { it.name.lowercase().contains(key) }
+            ?: if (key.contains("dynamic")) matching.firstOrNull { it.name.lowercase().contains("default") || it.name.lowercase().contains("smart") } else null
+        if (matched != null) {
+            selectedTuningName = matched.name
         }
     }
 

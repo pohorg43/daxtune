@@ -22,9 +22,9 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import com.daxtune.ui.components.ExpressiveSlider
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -485,7 +485,7 @@ fun DspCurveCanvas(
             )
         }
 
-        Slider(
+        ExpressiveSlider(
             value = selectedPoint.rawValue.coerceIn(minRaw, maxRaw).toFloat(),
             onValueChange = { raw ->
                 if (!isLocked) {

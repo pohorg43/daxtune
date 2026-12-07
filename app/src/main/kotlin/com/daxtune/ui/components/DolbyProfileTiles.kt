@@ -1,0 +1,497 @@
+package com.daxtune.ui.components
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.daxtune.R
+import com.daxtune.core.model.DaxProfile
+import com.daxtune.core.model.DaxTuning
+
+/**
+ * Dynamically loads native OEM Dolby profile tile artwork from `com.android.settings`
+ * on ColorOS / OxygenOS / RealmeUI (zero bundled proprietary assets), gracefully returning
+ * `null` on other OEMs so the universal Material 3 Expressive fallback artwork renders.
+ */
+private fun loadNativeDolbyTileBitmap(context: Context, profileName: String): ImageBitmap? {
+    val key = profileName.lowercase()
+    val resName = when {
+        key.contains("dynamic") || key.contains("smart") || key.contains("intel") -> "dolby_mode_intelligence"
+        key.contains("movie") || key.contains("cinema") || key.contains("video") -> "dolby_mode_movie"
+        key.contains("music") -> "dolby_mode_music"
+        key.contains("game") -> "dolby_mode_game"
+        key.contains("room") -> "dolby_mode_room"
+        key.contains("commute") -> "dolby_mode_commute"
+        key.contains("plane") -> "dolby_mode_plane"
+        key.contains("street") -> "dolby_mode_street"
+        else -> return null
+    }
+    return runCatching {
+        val pm = context.packageManager
+        val res = pm.getResourcesForApplication("com.android.settings")
+        val id = res.getIdentifier(resName, "drawable", "com.android.settings")
+        if (id == 0) return null
+        val drawable = res.getDrawable(id, null) ?: return null
+        val w = drawable.intrinsicWidth.takeIf { it > 0 } ?: 420
+        val h = drawable.intrinsicHeight.takeIf { it > 0 } ?: 240
+        // Cap decode resolution for minimal RAM usage
+        val scale = minOf(1f, 480f / maxOf(w, h).toFloat())
+        val bw = (w * scale).toInt().coerceAtLeast(64)
+        val bh = (h * scale).toInt().coerceAtLeast(64)
+        val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+        val canvas = AndroidCanvas(bmp)
+        drawable.setBounds(0, 0, bw, bh)
+        drawable.draw(canvas)
+        bmp.asImageBitmap()
+    }.getOrNull()
+}
+
+@Composable
+private fun localizedProfileName(rawName: String): String {
+    val key = rawName.lowercase()
+    return when {
+        key.contains("dynamic") || key.contains("smart") -> stringResource(R.string.profile_dynamic)
+        key.contains("movie") -> stringResource(R.string.profile_movie)
+        key.contains("music") -> stringResource(R.string.profile_music)
+        key.contains("game") -> stringResource(R.string.profile_game)
+        key.contains("voice") -> stringResource(R.string.profile_voice)
+        else -> rawName
+    }
+}
+
+private fun formatTuningDisplayName(tuning: DaxTuning): String {
+    val clean = tuning.name
+        .replace("_", " ")
+        .split(" ")
+        .filter { it.isNotBlank() }
+        .joinToString(" ") { word ->
+            word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+        }
+    return clean
+}
+
+/**
+ * Compact ColorOS-inspired + Material 3 Expressive Route, Tuning & 2x2 Native Dolby Profile Tile selector.
+ * Replaces sprawling raw chip rows with a clean 2-row selector card + visual profile tiles.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DolbyRouteAndProfileSelector(
+    selectedEndpoint: String,
+    detectedRouteLabel: String,
+    selectedProfileId: Int,
+    selectedTuningName: String,
+    profiles: List<DaxProfile>,
+    matchingTunings: List<DaxTuning>,
+    onSelectEndpoint: (String) -> Unit,
+    onSelectProfile: (DaxProfile) -> Unit,
+    onSelectTuning: (String) -> Unit
+) {
+    var showProfileTiles by remember { mutableStateOf(true) }
+    var showTuningSheet by remember { mutableStateOf(false) }
+
+    val defaultProfiles = remember(profiles) {
+        profiles.filter { it.group == "default" }.ifEmpty { profiles.take(4) }
+    }
+    val activeProfile = defaultProfiles.firstOrNull { it.id == selectedProfileId } ?: defaultProfiles.firstOrNull()
+    val activeTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
+
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Compact 2-Row Route & Tuning Card (matching clean settings-style layout)
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(26.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // Row 1: Output Device (Speaker / Headphones segmented pill)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(R.string.tuner_output_device),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = detectedRouteLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RouteSegmentPill(
+                            label = stringResource(R.string.endpoint_speaker),
+                            selected = selectedEndpoint == "speaker",
+                            onClick = { onSelectEndpoint("speaker") }
+                        )
+                        RouteSegmentPill(
+                            label = stringResource(R.string.endpoint_headphone),
+                            selected = selectedEndpoint == "headphone",
+                            onClick = { onSelectEndpoint("headphone") }
+                        )
+                    }
+                }
+
+                // Row 2: Tuning selector row (opens sleek ModalBottomSheet)
+                if (matchingTunings.isNotEmpty()) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .clickable(enabled = matchingTunings.size > 1) { showTuningSheet = true }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.tuner_active_tuning),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = activeTuning?.let(::formatTuningDisplayName) ?: selectedTuningName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (matchingTunings.size > 1) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = "${matchingTunings.size} ▾",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section Header + Collapsible 2x2 Native Dolby Profile Tiles
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = if (showProfileTiles) {
+                    stringResource(R.string.tuner_profile_tiles_title)
+                } else {
+                    "${stringResource(R.string.tuner_profile_tiles_title)}: ${activeProfile?.let { localizedProfileName(it.name) }.orEmpty()}"
+                },
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+            TextButton(onClick = { showProfileTiles = !showProfileTiles }) {
+                Text(
+                    if (showProfileTiles) stringResource(R.string.action_collapse)
+                    else stringResource(R.string.action_expand)
+                )
+            }
+        }
+
+        AnimatedVisibility(visible = showProfileTiles) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                defaultProfiles.chunked(2).forEach { rowProfiles ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        rowProfiles.forEach { profile ->
+                            DolbyProfileTileCard(
+                                profile = profile,
+                                selected = profile.id == selectedProfileId,
+                                onClick = { onSelectProfile(profile) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowProfiles.size == 1) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Modal Bottom Sheet for picking exact tuning cleanly
+    if (showTuningSheet) {
+        ModalBottomSheet(
+            onDismissRequest = { showTuningSheet = false },
+            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 18.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = stringResource(R.string.tuner_pick_tuning_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 4.dp)
+                )
+                matchingTunings.forEach { tuning ->
+                    val isSelected = tuning.name == selectedTuningName
+                    Surface(
+                        onClick = {
+                            onSelectTuning(tuning.name)
+                            showTuningSheet = false
+                        },
+                        shape = RoundedCornerShape(20.dp),
+                        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            Text(
+                                text = formatTuningDisplayName(tuning),
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer
+                                else MaterialTheme.colorScheme.onSurface
+                            )
+                            val ports = tuning.deviceRefs.map { it.endpointPort }.distinct().joinToString(", ")
+                            Text(
+                                text = if (ports.isNotBlank()) "${tuning.name}  •  $ports" else tuning.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontFamily = FontFamily.Monospace,
+                                color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                                else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteSegmentPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+        else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        else null
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
+private fun DolbyProfileTileCard(
+    profile: DaxProfile,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val nativeBitmap = remember(profile.name) { loadNativeDolbyTileBitmap(context, profile.name) }
+    val displayTitle = localizedProfileName(profile.name)
+
+    val key = profile.name.lowercase()
+    val fallbackGradient = when {
+        key.contains("dynamic") || key.contains("smart") -> listOf(Color(0xFF6B85EA), Color(0xFF9EB4FF))
+        key.contains("movie") -> listOf(Color(0xFFE9707B), Color(0xFFF6A5AE))
+        key.contains("game") -> listOf(Color(0xFFE6A84C), Color(0xFFF5D08A))
+        key.contains("music") -> listOf(Color(0xFFE58AA4), Color(0xFFF5C0CE))
+        else -> listOf(MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.secondary)
+    }
+
+    Card(
+        onClick = onClick,
+        modifier = modifier.height(92.dp),
+        shape = RoundedCornerShape(22.dp),
+        border = if (selected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
+        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (nativeBitmap != null) {
+                Image(
+                    bitmap = nativeBitmap,
+                    contentDescription = displayTitle,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                // Universal Material 3 Expressive tonal gradient + vector glyph fallback (non-OPLUS OEMs)
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Brush.linearGradient(fallbackGradient))
+                ) {
+                    FallbackProfileGlyph(
+                        profileKey = key,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .size(34.dp)
+                    )
+                }
+            }
+
+            // Bottom contrast scrim so tile label stays crisp on any artwork
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(44.dp)
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.58f))
+                        )
+                    )
+            )
+
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = displayTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                if (selected) {
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.primary
+                    ) {
+                        Box(modifier = Modifier.size(10.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FallbackProfileGlyph(profileKey: String, modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier) {
+        val c = Color.White.copy(alpha = 0.85f)
+        val w = size.width
+        val h = size.height
+        val stroke = Stroke(width = w * 0.10f, cap = StrokeCap.Round)
+        when {
+            profileKey.contains("movie") -> {
+                drawRoundRect(c, Offset(w * 0.1f, h * 0.2f), Size(w * 0.8f, h * 0.62f), CornerRadius(w * 0.16f), style = stroke)
+                drawLine(c, Offset(w * 0.1f, h * 0.4f), Offset(w * 0.9f, h * 0.4f), strokeWidth = w * 0.09f)
+            }
+            profileKey.contains("music") -> {
+                drawCircle(c, radius = w * 0.15f, center = Offset(w * 0.3f, h * 0.72f))
+                drawCircle(c, radius = w * 0.15f, center = Offset(w * 0.72f, h * 0.64f))
+                drawLine(c, Offset(w * 0.42f, h * 0.72f), Offset(w * 0.42f, h * 0.22f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+                drawLine(c, Offset(w * 0.84f, h * 0.64f), Offset(w * 0.84f, h * 0.16f), strokeWidth = w * 0.10f, cap = StrokeCap.Round)
+                drawLine(c, Offset(w * 0.42f, h * 0.22f), Offset(w * 0.84f, h * 0.16f), strokeWidth = w * 0.12f, cap = StrokeCap.Round)
+            }
+            profileKey.contains("game") -> {
+                drawRoundRect(c, Offset(w * 0.08f, h * 0.28f), Size(w * 0.84f, h * 0.46f), CornerRadius(w * 0.23f), style = stroke)
+                drawLine(c, Offset(w * 0.28f, h * 0.42f), Offset(w * 0.28f, h * 0.60f), strokeWidth = w * 0.09f, cap = StrokeCap.Round)
+                drawLine(c, Offset(w * 0.19f, h * 0.51f), Offset(w * 0.37f, h * 0.51f), strokeWidth = w * 0.09f, cap = StrokeCap.Round)
+                drawCircle(c, radius = w * 0.06f, center = Offset(w * 0.66f, h * 0.46f))
+                drawCircle(c, radius = w * 0.06f, center = Offset(w * 0.76f, h * 0.56f))
+            }
+            else -> {
+                // Dynamic sparkle / adaptive wave
+                drawCircle(c, radius = w * 0.18f, center = Offset(w * 0.5f, h * 0.5f))
+                drawCircle(c, radius = w * 0.38f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
+            }
+        }
+    }
+}

@@ -1,15 +1,21 @@
 package com.daxtune.ui.theme
 
+import android.app.Activity
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.MaterialExpressiveTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
@@ -40,15 +46,16 @@ private val ExpressiveLightColors = lightColorScheme(
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFDDE1F9),
     onSecondaryContainer = Color(0xFF161B2C),
-    background = Color(0xFFF8F9FF),
-    surface = Color(0xFFF8F9FF),
+    background = Color(0xFFF3F5FC),
+    surface = Color(0xFFF3F5FC),
     surfaceContainerLowest = Color.White,
-    surfaceContainerLow = Color(0xFFF1F3FC),
-    surfaceContainer = Color(0xFFEBEEF8),
-    surfaceContainerHigh = Color(0xFFE4E7F2),
-    outlineVariant = Color(0xFFC5C8D8)
+    surfaceContainerLow = Color(0xFFEBEEF8),
+    surfaceContainer = Color(0xFFE3E7F4),
+    surfaceContainerHigh = Color(0xFFDCE1F0),
+    outlineVariant = Color(0xFFBFC4D6)
 )
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun DaxTuneTheme(
     themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -69,8 +76,20 @@ fun DaxTuneTheme(
         else -> ExpressiveLightColors
     }
 
-    MaterialTheme(
+    // Keep system status bar & navigation bar icons crisp in both Light and Dark themes
+    val view = LocalView.current
+    if (!view.isInEditMode) {
+        SideEffect {
+            val window = (view.context as? Activity)?.window ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(window, view)
+            insetsController.isAppearanceLightStatusBars = !darkTheme
+            insetsController.isAppearanceLightNavigationBars = !darkTheme
+        }
+    }
+
+    MaterialExpressiveTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         content = content
     )
 }

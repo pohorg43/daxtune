@@ -62,7 +62,16 @@
     <string name="live_preview_title">Live Preview (без обрыва звука)</string>
     <string name="live_preview_ready">Прямой IPC AudioEffect DAP готов</string>
     <string name="endpoint_speaker">Динамик</string>
-    <string name="endpoint_headphone">Наушники / BT</string>
+    <string name="endpoint_headphone">Наушники</string>
+    <string name="tuner_output_device">Текущее устройство</string>
+    <string name="tuner_active_tuning">Активный тюнинг</string>
+    <string name="tuner_profile_tiles_title">Профиль Dolby Atmos</string>
+    <string name="tuner_pick_tuning_title">Выбор тюнинга</string>
+    <string name="profile_dynamic">Умный режим</string>
+    <string name="profile_movie">Кино</string>
+    <string name="profile_music">Музыка</string>
+    <string name="profile_game">Игра</string>
+    <string name="profile_voice">Голос</string>
     <string name="cat_eq">Эквалайзер</string>
     <string name="cat_optimizer">Оптимайзер</string>
     <string name="cat_bass">Бас и объём</string>
