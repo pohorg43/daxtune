@@ -199,4 +199,44 @@
     <string name="ceq_delay_lr">Задержка L/R</string>
     <string name="ceq_autoeq_title">Импорт / экспорт AutoEQ</string>
     <string name="ceq_autoeq_found">Найдено фильтров: %1$d</string>
+
+    <string name="settings_sync_system_profile">Системная смена профиля</string>
+    <string name="settings_sync_system_profile_desc">Переключать профиль Dolby во всей системе, включая настройки смартфона</string>
+
+    <string name="ov_atmos_title">Dolby Atmos</string>
+    <string name="ov_status_active">Активно</string>
+    <string name="ov_status_bypass">Обход</string>
+    <string name="ov_saving">Сохранение…</string>
+    <string name="ov_section_profile">Профиль звука</string>
+    <string name="ov_section_quick_sound">Быстрый звук</string>
+    <string name="ov_quick_edit">Изменить</string>
+    <string name="ov_quick_sheet_title">Быстрые тумблеры</string>
+    <string name="ov_quick_active_section">Активные</string>
+    <string name="ov_quick_available_section">Доступные</string>
+    <string name="ov_quick_empty">Нажмите «Изменить», чтобы добавить тумблеры</string>
+    <string name="ov_quick_reset">По умолчанию</string>
+
+    <string name="ov_toggle_bass">Бас</string>
+    <string name="ov_toggle_surround">Объём</string>
+    <string name="ov_toggle_dialogue">Речь</string>
+    <string name="ov_toggle_leveler">Автоуровень</string>
+    <string name="ov_toggle_geq">GEQ</string>
+    <string name="ov_toggle_peq">PEQ</string>
+    <string name="ov_toggle_ieq">IEQ</string>
+    <string name="ov_toggle_optimizer">Оптимизатор</string>
+    <string name="ov_toggle_virtual_bass">Виртуальный бас</string>
+    <string name="ov_toggle_surround_decoder">Декодер объёма</string>
+    <string name="ov_toggle_bass_mbdrc">Bass MBDRC</string>
+    <string name="ov_toggle_volume_modeler">Моделер громкости</string>
+
+    <string name="ov_state_on">Вкл</string>
+    <string name="ov_state_off">Выкл</string>
+    <string name="ov_status_footer_ready">Dolby готов</string>
+    <string name="ov_status_footer_bypass">Обход звука</string>
+    <string name="ov_status_sheet_title">Диагностика Dolby</string>
+    <string name="ov_status_changes">Изменений</string>
+    <string name="ov_status_module">Оверлей</string>
+    <string name="ov_status_root_service">RootService</string>
+    <string name="ov_status_module_source">Источник модуля</string>
+    <string name="ov_status_spatializer">Spatializer XML</string>
 </resources>

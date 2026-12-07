@@ -284,7 +284,10 @@ private fun DaxTuneRoot(controller: DaxTuneController) {
                 }
                 else -> {
                     when (currentTab) {
-                        MainTab.OVERVIEW -> DashboardScreen(controller)
+                        MainTab.OVERVIEW -> DashboardScreen(
+                            controller = controller,
+                            onOpenSettings = { currentTab = MainTab.SETTINGS }
+                        )
                         MainTab.TUNING -> TunerScreen(controller)
                         MainTab.PRESETS -> PresetsScreen(controller)
                         MainTab.SETTINGS -> SettingsScreen(controller)

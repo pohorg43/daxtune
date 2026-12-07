@@ -29,6 +29,30 @@ import com.daxtune.core.root.TeeVerificationResult
 import com.daxtune.ui.theme.ThemeMode
 import java.io.File
 
+enum class QuickToggleId {
+    BASS,
+    SURROUND,
+    DIALOGUE,
+    LEVELER,
+    GEQ,
+    PEQ,
+    IEQ,
+    OPTIMIZER,
+    VIRTUAL_BASS,
+    SURROUND_DECODER,
+    BASS_MBDRC,
+    VOLUME_MODELER;
+
+    companion object {
+        val DEFAULT_ORDER: List<QuickToggleId> = listOf(
+            BASS,
+            SURROUND,
+            DIALOGUE,
+            LEVELER
+        )
+    }
+}
+
 class DaxTuneController(context: Context) {
 
     private val appContext = context.applicationContext
@@ -69,6 +93,12 @@ class DaxTuneController(context: Context) {
         private set
 
     var showUnusedProfiles by mutableStateOf(prefs.getBoolean("show_unused_profiles", false))
+        private set
+
+    var syncSystemProfile by mutableStateOf(prefs.getBoolean("sync_system_profile", false))
+        private set
+
+    var quickToggleIds by mutableStateOf(loadQuickToggleIds())
         private set
 
     var isLoading by mutableStateOf(true)
@@ -173,6 +203,93 @@ class DaxTuneController(context: Context) {
     fun updateShowUnusedProfiles(enabled: Boolean) {
         showUnusedProfiles = enabled
         prefs.edit().putBoolean("show_unused_profiles", enabled).apply()
+    }
+
+    fun updateSyncSystemProfile(enabled: Boolean) {
+        syncSystemProfile = enabled
+        prefs.edit().putBoolean("sync_system_profile", enabled).apply()
+    }
+
+    private fun loadQuickToggleIds(): List<QuickToggleId> {
+        val raw = prefs.getString("quick_toggle_ids", null) ?: return QuickToggleId.DEFAULT_ORDER
+        if (raw.isEmpty()) return emptyList()
+        return raw.split(",")
+            .mapNotNull { name -> runCatching { QuickToggleId.valueOf(name) }.getOrNull() }
+            .distinct()
+    }
+
+    private fun saveQuickToggleIds(list: List<QuickToggleId>) {
+        quickToggleIds = list
+        prefs.edit().putString("quick_toggle_ids", list.joinToString(",") { it.name }).apply()
+    }
+
+    fun addQuickToggle(id: QuickToggleId) {
+        if (id in quickToggleIds) return
+        saveQuickToggleIds(quickToggleIds + id)
+    }
+
+    fun removeQuickToggle(id: QuickToggleId) {
+        saveQuickToggleIds(quickToggleIds.filterNot { it == id })
+    }
+
+    fun moveQuickToggle(id: QuickToggleId, delta: Int) {
+        val current = quickToggleIds.toMutableList()
+        val idx = current.indexOf(id)
+        if (idx < 0) return
+        val target = (idx + delta).coerceIn(0, current.lastIndex)
+        if (target == idx) return
+        current.removeAt(idx)
+        current.add(target, id)
+        saveQuickToggleIds(current)
+    }
+
+    fun resetQuickTogglesToDefault() {
+        saveQuickToggleIds(QuickToggleId.DEFAULT_ORDER)
+    }
+
+    fun isQuickToggleChecked(id: QuickToggleId): Boolean {
+        val doc = workingDocument ?: return false
+        val profile = doc.profiles.firstOrNull { it.id == selectedProfileId } ?: return false
+        val ep = profile.endpoints[selectedEndpoint] ?: profile.endpoints.values.firstOrNull()
+        val tuning = doc.tunings.firstOrNull { it.name == selectedTuningName }
+            ?: doc.tunings.firstOrNull { it.endpointType == selectedEndpoint }
+        return when (id) {
+            QuickToggleId.BASS -> ep?.getBool("bass-enhancer-enable") == true
+            QuickToggleId.SURROUND -> ep?.getBool("virtualizer-enable") == true
+            QuickToggleId.DIALOGUE -> ep?.getBool("dialog-enhancer-enable") == true
+            QuickToggleId.LEVELER -> ep?.getBool("volume-leveler-enable") == true
+            QuickToggleId.GEQ -> ep?.getBool("graphic-equalizer-enable") == true
+            QuickToggleId.PEQ -> tuning?.getBool("complex-equalizer-enable") == true
+            QuickToggleId.IEQ -> ep?.getBool("ieq-enable") == true
+            QuickToggleId.OPTIMIZER -> tuning?.getBool("audio-optimizer-enable") == true
+            QuickToggleId.VIRTUAL_BASS -> ep?.getBool("virtual-bass-process-enable") == true
+            QuickToggleId.SURROUND_DECODER -> ep?.getBool("surround-decoder-enable") == true
+            QuickToggleId.BASS_MBDRC -> tuning?.getBool("bass-mbdrc-enable") == true
+            QuickToggleId.VOLUME_MODELER -> profile.getBool("volume-modeler-enable")
+        }
+    }
+
+    fun setQuickToggleChecked(id: QuickToggleId, enabled: Boolean) {
+        val doc = workingDocument ?: return
+        val profile = doc.profiles.firstOrNull { it.id == selectedProfileId } ?: return
+        val ep = profile.endpoints[selectedEndpoint] ?: profile.endpoints.values.firstOrNull()
+        val tuning = doc.tunings.firstOrNull { it.name == selectedTuningName }
+            ?: doc.tunings.firstOrNull { it.endpointType == selectedEndpoint }
+        val v = enabled.toString()
+        when (id) {
+            QuickToggleId.BASS -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "bass-enhancer-enable", v)
+            QuickToggleId.SURROUND -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "virtualizer-enable", v)
+            QuickToggleId.DIALOGUE -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "dialog-enhancer-enable", v)
+            QuickToggleId.LEVELER -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "volume-leveler-enable", v)
+            QuickToggleId.GEQ -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "graphic-equalizer-enable", v)
+            QuickToggleId.PEQ -> if (tuning != null) updateTuningParam(tuning.name, "complex-equalizer-enable", v)
+            QuickToggleId.IEQ -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "ieq-enable", v)
+            QuickToggleId.OPTIMIZER -> if (tuning != null) updateTuningParam(tuning.name, "audio-optimizer-enable", v)
+            QuickToggleId.VIRTUAL_BASS -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "virtual-bass-process-enable", v)
+            QuickToggleId.SURROUND_DECODER -> if (ep != null) updateProfileEndpointParam(profile.id, ep.endpointId, "surround-decoder-enable", v)
+            QuickToggleId.BASS_MBDRC -> if (tuning != null) updateTuningParam(tuning.name, "bass-mbdrc-enable", v)
+            QuickToggleId.VOLUME_MODELER -> updateProfileParam(profile.id, "volume-modeler-enable", v)
+        }
     }
 
     private val deviceCallback = object : AudioDeviceCallback() {
@@ -326,15 +443,28 @@ class DaxTuneController(context: Context) {
         }
     }
 
-    fun selectProfileAndMatchTuning(profileId: Int, profileName: String) {
+    fun selectProfileAndMatchTuning(
+        profileId: Int,
+        profileName: String,
+        syncWithSystem: Boolean = syncSystemProfile
+    ) {
         selectedProfileId = profileId
-        val doc = workingDocument ?: return
-        val key = profileName.lowercase()
-        val matching = doc.tunings.filter { it.endpointType == selectedEndpoint }
-        val matched = matching.firstOrNull { it.name.lowercase().contains(key) }
-            ?: if (key.contains("dynamic")) matching.firstOrNull { it.name.lowercase().contains("default") || it.name.lowercase().contains("smart") } else null
-        if (matched != null) {
-            selectedTuningName = matched.name
+        val doc = workingDocument
+        if (doc != null) {
+            val key = profileName.lowercase()
+            val matching = doc.tunings.filter { it.endpointType == selectedEndpoint }
+            val matched = matching.firstOrNull { it.name.lowercase().contains(key) }
+                ?: if (key.contains("dynamic")) matching.firstOrNull { it.name.lowercase().contains("default") || it.name.lowercase().contains("smart") } else null
+            if (matched != null) {
+                selectedTuningName = matched.name
+            }
+        }
+        if (syncWithSystem) {
+            rootClient.setSystemProfile(profileId, profileName) { res ->
+                res.onFailure { t ->
+                    statusBanner = t.message ?: "System profile switch failed"
+                }
+            }
         }
     }
 

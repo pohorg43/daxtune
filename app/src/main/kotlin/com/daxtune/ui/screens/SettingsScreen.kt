@@ -262,6 +262,13 @@ fun SettingsScreen(controller: DaxTuneController) {
             )
             HorizontalDivider()
             SettingsToggleRow(
+                title = stringResource(R.string.settings_sync_system_profile),
+                subtitle = stringResource(R.string.settings_sync_system_profile_desc),
+                checked = controller.syncSystemProfile,
+                onCheckedChange = { controller.updateSyncSystemProfile(it) }
+            )
+            HorizontalDivider()
+            SettingsToggleRow(
                 title = stringResource(R.string.settings_unused_profiles),
                 subtitle = stringResource(R.string.settings_unused_profiles_desc),
                 checked = controller.showUnusedProfiles,

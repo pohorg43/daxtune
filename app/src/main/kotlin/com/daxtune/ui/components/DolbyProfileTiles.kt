@@ -37,7 +37,6 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -106,7 +105,7 @@ private fun loadNativeDolbyTileBitmap(context: Context, profileName: String): Im
 }
 
 @Composable
-private fun localizedProfileName(rawName: String): String {
+fun localizedProfileName(rawName: String): String {
     val key = rawName.lowercase()
     return when {
         key.contains("dynamic") || key.contains("smart") -> stringResource(R.string.profile_dynamic)
@@ -133,9 +132,65 @@ private fun formatTuningDisplayName(tuning: DaxTuning): String {
     return clean
 }
 
+fun filterVisibleDolbyProfiles(
+    profiles: List<DaxProfile>,
+    selectedProfileId: Int,
+    showUnusedProfiles: Boolean
+): List<DaxProfile> {
+    return if (showUnusedProfiles) {
+        profiles
+    } else {
+        val core = profiles.filter { it.group == "default" && it.id in 0..3 }
+        val activeExtra = profiles.firstOrNull { it.id == selectedProfileId && core.none { c -> c.id == it.id } }
+        val combined = if (activeExtra != null) core + activeExtra else core
+        combined.ifEmpty { profiles.take(4) }
+    }
+}
+
+@Composable
+fun DolbyProfileTilesGrid(
+    profiles: List<DaxProfile>,
+    selectedProfileId: Int,
+    showUnusedProfiles: Boolean = false,
+    onSelectProfile: (DaxProfile) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = rememberDaxHaptics()
+    val visibleProfiles = remember(profiles, selectedProfileId, showUnusedProfiles) {
+        filterVisibleDolbyProfiles(profiles, selectedProfileId, showUnusedProfiles)
+    }
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        visibleProfiles.chunked(2).forEach { rowProfiles ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                rowProfiles.forEach { profile ->
+                    DolbyProfileTileCard(
+                        profile = profile,
+                        selected = profile.id == selectedProfileId,
+                        onClick = {
+                            haptics.click()
+                            onSelectProfile(profile)
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (rowProfiles.size == 1) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}
+
 /**
  * Compact ColorOS-inspired + Material 3 Expressive Route, Tuning & 2x2 Native Dolby Profile Tile selector.
- * Replaces sprawling raw chip rows with a clean 2-row selector card + visual profile tiles.
+ * Profile tiles start collapsed in Tuning so they don't duplicate the Overview switcher, while still
+ * showing the active profile name and expanding on demand.
  */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -147,25 +202,17 @@ fun DolbyRouteAndProfileSelector(
     profiles: List<DaxProfile>,
     matchingTunings: List<DaxTuning>,
     showUnusedProfiles: Boolean = false,
+    defaultProfilesExpanded: Boolean = false,
     onSelectEndpoint: (String) -> Unit,
     onSelectProfile: (DaxProfile) -> Unit,
     onSelectTuning: (String) -> Unit
 ) {
     val haptics = rememberDaxHaptics()
-    var showProfileTiles by remember { mutableStateOf(true) }
+    var showProfileTiles by remember { mutableStateOf(defaultProfilesExpanded) }
     var showTuningSheet by remember { mutableStateOf(false) }
 
-    // By default expose only core profiles selectable in system Dolby UI (IDs 0..3);
-    // when showUnusedProfiles is enabled in Settings, expose all profiles present in XML.
     val visibleProfiles = remember(profiles, selectedProfileId, showUnusedProfiles) {
-        if (showUnusedProfiles) {
-            profiles
-        } else {
-            val core = profiles.filter { it.group == "default" && it.id in 0..3 }
-            val activeExtra = profiles.firstOrNull { it.id == selectedProfileId && core.none { c -> c.id == it.id } }
-            val combined = if (activeExtra != null) core + activeExtra else core
-            combined.ifEmpty { profiles.take(4) }
-        }
+        filterVisibleDolbyProfiles(profiles, selectedProfileId, showUnusedProfiles)
     }
     val activeProfile = visibleProfiles.firstOrNull { it.id == selectedProfileId } ?: visibleProfiles.firstOrNull()
     val activeTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
@@ -259,31 +306,51 @@ fun DolbyRouteAndProfileSelector(
             }
         }
 
-        // Section Header + Collapsible 2x2 Native Dolby Profile Tiles
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = if (showProfileTiles) {
-                    stringResource(R.string.tuner_profile_tiles_title)
-                } else {
-                    "${stringResource(R.string.tuner_profile_tiles_title)}: ${activeProfile?.let { localizedProfileName(it.name) }.orEmpty()}"
-                },
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                fontWeight = FontWeight.SemiBold
-            )
-            TextButton(onClick = {
+        // Section Header + Collapsible 2x2 Native Dolby Profile Tiles (collapsed by default in Tuning)
+        Surface(
+            onClick = {
                 haptics.click()
                 showProfileTiles = !showProfileTiles
-            }) {
+            },
+            shape = RoundedCornerShape(18.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = stringResource(R.string.tuner_profile_tiles_title),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (!showProfileTiles && activeProfile != null) {
+                        Text(
+                            text = localizedProfileName(activeProfile.name),
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
                 Text(
-                    if (showProfileTiles) stringResource(R.string.action_collapse)
-                    else stringResource(R.string.action_expand)
+                    text = if (showProfileTiles) stringResource(R.string.action_collapse)
+                    else stringResource(R.string.action_expand),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
         }
@@ -293,29 +360,12 @@ fun DolbyRouteAndProfileSelector(
             enter = expandVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
             exit = shrinkVertically(animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                visibleProfiles.chunked(2).forEach { rowProfiles ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowProfiles.forEach { profile ->
-                            DolbyProfileTileCard(
-                                profile = profile,
-                                selected = profile.id == selectedProfileId,
-                                onClick = {
-                                    haptics.click()
-                                    onSelectProfile(profile)
-                                },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        if (rowProfiles.size == 1) {
-                            Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
+            DolbyProfileTilesGrid(
+                profiles = profiles,
+                selectedProfileId = selectedProfileId,
+                showUnusedProfiles = showUnusedProfiles,
+                onSelectProfile = onSelectProfile
+            )
         }
     }
 

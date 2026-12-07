@@ -114,6 +114,16 @@ class DaxRootService : RootService() {
                 }
             }
 
+            MSG_SET_SYSTEM_PROFILE -> {
+                val profileId = req.getInt(KEY_PROFILE_ID, -1)
+                val profileName = req.getString(KEY_PROFILE_NAME, "")
+                val (ok, msg) = SystemDolbyProfileBridge.setSystemProfileRootFallback(profileId, profileName)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
             MSG_COMMIT_SYSTEMLESS -> {
                 val targetXml = req.getString(KEY_XML_PATH, "")
                 val stagedFile = File(req.getString(KEY_STAGED_FILE, ""))
@@ -211,6 +221,7 @@ class DaxRootService : RootService() {
         const val MSG_SCAN_DOLBY_PROPS = 8
         const val MSG_SET_DOLBY_PROP = 9
         const val MSG_SET_BYPASS = 10
+        const val MSG_SET_SYSTEM_PROFILE = 11
 
         const val KEY_OK = "ok"
         const val KEY_MESSAGE = "message"
@@ -267,5 +278,7 @@ class DaxRootService : RootService() {
         const val KEY_PROP_VAL = "prop_val"
         const val KEY_PROP_PERSIST_FLAG = "prop_persist_flag"
         const val KEY_BYPASS_FLAG = "bypass_flag"
+        const val KEY_PROFILE_ID = "profile_id"
+        const val KEY_PROFILE_NAME = "profile_name"
     }
 }

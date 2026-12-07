@@ -13,6 +13,7 @@ import android.os.Messenger
 import com.topjohnwu.superuser.ipc.RootService
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 
 data class XmlLayersResult(
@@ -32,6 +33,8 @@ class DaxRootClient(private val context: Context) {
     private val nextId = AtomicInteger(1)
     private val pending = ConcurrentHashMap<Int, (Result<Bundle>) -> Unit>()
     private val queued = mutableListOf<Triple<Int, Int, Bundle>>()
+    private val binderExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     private val ipcDir: File = File(context.cacheDir, "dax_ipc")
     private val backupDir: File = File(context.filesDir, "golden_stock_backup")
@@ -191,6 +194,29 @@ class DaxRootClient(private val context: Context) {
         }
     }
 
+    fun setSystemProfile(profileId: Int, profileName: String, onResult: (Result<String>) -> Unit) {
+        binderExecutor.execute {
+            val direct = SystemDolbyProfileBridge.tryOplusBinderSwitch(context, profileId, profileName)
+            if (direct != null && direct.first) {
+                mainHandler.post { onResult(Result.success(direct.second)) }
+                return@execute
+            }
+            mainHandler.post {
+                val req = Bundle().apply {
+                    putInt(DaxRootService.KEY_PROFILE_ID, profileId)
+                    putString(DaxRootService.KEY_PROFILE_NAME, profileName)
+                }
+                sendRequest(DaxRootService.MSG_SET_SYSTEM_PROFILE, req) { res ->
+                    onResult(res.mapCatching { b ->
+                        val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
+                        if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)
+                        msg
+                    })
+                }
+            }
+        }
+    }
+
     fun commitSystemless(targetXmlPath: String, patchedXml: String, onResult: (Result<String>) -> Unit) {
         ipcDir.mkdirs()
         val staged = File(ipcDir, "staged_commit.xml").apply { writeText(patchedXml) }
@@ -315,5 +341,6 @@ class DaxRootClient(private val context: Context) {
         bindingInProgress = false
         pending.clear()
         synchronized(queued) { queued.clear() }
+        runCatching { binderExecutor.shutdownNow() }
     }
 }
