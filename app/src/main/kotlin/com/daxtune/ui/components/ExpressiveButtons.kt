@@ -174,7 +174,8 @@ fun ExpressiveConnectedToggleGroup(
     modifier: Modifier = Modifier,
     height: Dp = 40.dp,
     fillWidth: Boolean = true,
-    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+    contentPadding: PaddingValues = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+    enabled: Boolean = true
 ) {
     if (options.isEmpty()) return
     val haptics = rememberDaxHaptics()
@@ -204,11 +205,12 @@ fun ExpressiveConnectedToggleGroup(
                     FilledTonalToggleButton(
                         checked = isSelected,
                         onCheckedChange = {
-                            if (!isSelected) {
+                            if (enabled && !isSelected) {
                                 haptics.click()
                                 onSelected(index)
                             }
                         },
+                        enabled = enabled,
                         shapes = shapes,
                         contentPadding = contentPadding,
                         interactionSource = interactionSource,

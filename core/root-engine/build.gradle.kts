@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.library")
 }
@@ -16,8 +18,19 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_26
+        targetCompatibility = JavaVersion.VERSION_26
+    }
+}
+
+// releaseFast in :app falls back to this library's release variant; skip its
+// release lint tasks during the fast iteration build as well.
+val releaseFastRequested = gradle.startParameter.taskNames.any {
+    it.contains("ReleaseFast", ignoreCase = true)
+}
+tasks.configureEach {
+    if (releaseFastRequested && name.startsWith("lint")) {
+        enabled = false
     }
 }
 
@@ -25,4 +38,11 @@ dependencies {
     implementation(project(":core:dax-model"))
     api("com.github.topjohnwu.libsu:core:6.0.0")
     api("com.github.topjohnwu.libsu:service:6.0.0")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_26)
+        freeCompilerArgs.add("-Xfull-value-classes")
+    }
 }

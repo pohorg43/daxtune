@@ -3,26 +3,28 @@ package com.daxtune.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameMillis
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -40,6 +42,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -47,8 +51,8 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -57,23 +61,23 @@ import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -83,9 +87,16 @@ import com.daxtune.core.root.ConfigSourceType
 import com.daxtune.core.root.DolbyDeviceEnvironment
 import com.daxtune.state.DaxTuneController
 import com.daxtune.state.QuickToggleId
+import com.daxtune.ui.components.DaxAdaptiveTileGrid
+import com.daxtune.ui.components.DaxIcons
+import com.daxtune.ui.components.DaxPredictiveModalSheet
 import com.daxtune.ui.components.DolbyProfileTilesGrid
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
+import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.rememberDaxHaptics
+import com.daxtune.ui.theme.DaxDimens
+import com.daxtune.ui.theme.DaxShapeTokens
+import com.daxtune.ui.theme.DaxTextStyles
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -93,21 +104,17 @@ import kotlin.math.sin
 @Composable
 fun DashboardScreen(
     controller: DaxTuneController,
-    onOpenSettings: () -> Unit = {}
+    onOpenSettings: () -> Unit = {},
+    isVisible: Boolean = true
 ) {
     val haptics = rememberDaxHaptics()
     val env = controller.env
-    val doc = controller.workingDocument
     val diffCount = controller.currentDiff.entries.size
     val dolbyOn = controller.dolbyProcessingEnabled
     val hasConflict = env?.externalMod?.conflictWithDaxTune == true
 
-    var showDiagnosticsSheet by remember { mutableStateOf(false) }
-    var showQuickEditorSheet by remember { mutableStateOf(false) }
-
-    val allProfiles = doc?.profiles.orEmpty()
-    val quickIds = controller.quickToggleIds
-    val activeQuickCount = quickIds.count { controller.isQuickToggleChecked(it) }
+    var showDiagnosticsSheet by rememberSaveable { mutableStateOf(false) }
+    var showQuickEditorSheet by rememberSaveable { mutableStateOf(false) }
 
     val routeDisplay = if (controller.detectedRouteLabel.equals("Speaker", ignoreCase = true)) {
         stringResource(R.string.endpoint_speaker)
@@ -115,216 +122,292 @@ fun DashboardScreen(
         controller.detectedRouteLabel
     }
 
-    val controlsDimAlpha by animateFloatAsState(
-        targetValue = if (dolbyOn) 1f else 0.56f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "controlsDimAlpha"
-    )
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        // 1. Conditional External Module Conflict Banner
-        AnimatedVisibility(
-            visible = hasConflict,
-            enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
-            exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
-        ) {
-            val modName = env?.externalMod?.moduleId?.ifBlank { "unknown" }.orEmpty()
-            val modSource = env?.externalMod?.sourcePath.orEmpty()
-            ConflictAlertCard(
-                moduleName = modName,
-                sourcePath = modSource,
-                onOpenSettings = {
-                    haptics.click()
-                    onOpenSettings()
-                }
-            )
-        }
-
-        // 2. Living Atmos Remote Hero Card (with stack+XML version pill from main)
-        AtmosRemoteHeroCard(
-            dolbyEnabled = dolbyOn,
-            isToggling = controller.isTogglingDolby,
-            isAutoSaving = controller.isAutoSaving,
-            diffCount = diffCount,
-            activeFeatureCount = activeQuickCount,
-            detectedRouteLabel = routeDisplay,
-            rawRouteLabel = controller.detectedRouteLabel,
-            daxVersionLabel = env?.daxVersion.orEmpty(),
-            customBinaryModId = env?.customBinaryModId.orEmpty(),
-            selectedEndpoint = controller.selectedEndpoint,
-            onToggleDolby = {
-                val target = !dolbyOn
-                haptics.toggle(target)
-                controller.toggleDolbyProcessing(target)
-            },
-            onSelectEndpoint = { endpoint ->
-                controller.selectEndpointAndTuning(endpoint)
-            },
-            onReset = {
-                haptics.reset()
-                controller.panicRestoreLive()
+    // Keep entry animations and card state when the same content moves between panes.
+    // Controller/documents are read at the destination, rather than captured by remember.
+    val heroContent = remember {
+        movableContentOf<DaxTuneController, Boolean> { controller, isVisible ->
+            val env = controller.env
+            val dolbyOn = controller.dolbyProcessingEnabled
+            val diffCount = controller.currentDiff.entries.size
+            val activeQuickCount = controller.quickToggleIds.count { controller.isQuickToggleChecked(it) }
+            val routeDisplay = if (controller.detectedRouteLabel.equals("Speaker", ignoreCase = true)) {
+                stringResource(R.string.endpoint_speaker)
+            } else {
+                controller.detectedRouteLabel
             }
-        )
-
-        // 3. Native Dolby Profile Tiles (exact Tuning implementation)
-        if (allProfiles.isNotEmpty()) {
-            Column(
-                modifier = Modifier.alpha(controlsDimAlpha),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.ov_section_profile),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 4.dp)
-                )
-                DolbyProfileTilesGrid(
-                    profiles = allProfiles,
-                    selectedProfileId = controller.selectedProfileId,
-                    showUnusedProfiles = controller.showUnusedProfiles,
-                    onSelectProfile = { profile ->
-                        controller.selectProfileAndMatchTuning(profile.id, profile.name)
+            val haptics = rememberDaxHaptics()
+            DashboardEntry(entryKey = "hero", index = 0) {
+                AtmosRemoteHeroCard(
+                    isVisible = isVisible,
+                    dolbyEnabled = dolbyOn,
+                    isToggling = controller.isTogglingDolby,
+                    isAutoSaving = controller.isAutoSaving,
+                    diffCount = diffCount,
+                    activeFeatureCount = activeQuickCount,
+                    detectedRouteLabel = routeDisplay,
+                    rawRouteLabel = controller.detectedRouteLabel,
+                    daxVersionLabel = env?.daxVersion.orEmpty(),
+                    customBinaryModId = env?.customBinaryModId.orEmpty(),
+                    selectedEndpoint = controller.selectedEndpoint,
+                    onToggleDolby = {
+                        val target = !dolbyOn
+                        haptics.toggle(target)
+                        controller.toggleDolbyProcessing(target)
+                    },
+                    onSelectEndpoint = { endpoint ->
+                        controller.selectEndpointAndTuning(endpoint)
+                    },
+                    onReset = {
+                        haptics.reset()
+                        controller.panicRestoreLive()
                     }
                 )
             }
         }
+    }
 
-        // 4. Modular Quick Sound Toggles
-        if (doc != null) {
-            Column(
-                modifier = Modifier.alpha(controlsDimAlpha),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = stringResource(R.string.ov_section_quick_sound),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        onClick = {
-                            haptics.click()
-                            showQuickEditorSheet = true
-                        },
-                        shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+    val profilesContent = remember {
+        movableContentOf<DaxTuneController> { controller ->
+            val allProfiles = controller.workingDocument?.profiles.orEmpty()
+            if (allProfiles.isNotEmpty()) {
+                DashboardEntry(entryKey = "profiles", index = 1) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = stringResource(R.string.ov_quick_edit),
-                            style = MaterialTheme.typography.labelMedium,
+                            text = stringResource(R.string.ov_section_profile),
+                            style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        )
+                        DolbyProfileTilesGrid(
+                            profiles = allProfiles,
+                            selectedProfileId = controller.selectedProfileId,
+                            showUnusedProfiles = controller.showUnusedProfiles,
+                            dolbyEnabled = controller.dolbyProcessingEnabled,
+                            onSelectProfile = { profile ->
+                                controller.selectProfileAndMatchTuning(profile.id, profile.name)
+                            }
                         )
                     }
                 }
+            }
+        }
+    }
 
-                if (quickIds.isEmpty()) {
-                    Surface(
-                        onClick = {
-                            haptics.click()
-                            showQuickEditorSheet = true
-                        },
-                        shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                        modifier = Modifier.fillMaxWidth()
+    val quickSoundContent = remember {
+        movableContentOf<DaxTuneController, () -> Unit> { controller, onEdit ->
+            val quickIds = controller.quickToggleIds
+            val haptics = rememberDaxHaptics()
+            if (controller.workingDocument != null) {
+                DashboardEntry(entryKey = "quick-sound", index = 2) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = stringResource(R.string.ov_quick_empty),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
-                        )
-                    }
-                } else {
-                    quickIds.chunked(2).forEach { rowIds ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            rowIds.forEach { toggleId ->
-                                val checked = controller.isQuickToggleChecked(toggleId)
+                            Text(
+                                text = stringResource(R.string.ov_section_quick_sound),
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Surface(
+                                onClick = {
+                                    haptics.click()
+                                    onEdit()
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ov_quick_edit),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+
+                        if (quickIds.isEmpty()) {
+                            Surface(
+                                onClick = {
+                                    haptics.click()
+                                    onEdit()
+                                },
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.ov_quick_empty),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 18.dp)
+                                )
+                            }
+                        } else {
+                            DaxAdaptiveTileGrid(
+                                items = quickIds,
+                                key = { it.name },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { toggleId ->
                                 QuickSoundTile(
                                     kind = toggleId,
                                     label = quickToggleLabel(toggleId),
-                                    checked = checked,
+                                    checked = controller.isQuickToggleChecked(toggleId),
+                                    dolbyEnabled = controller.dolbyProcessingEnabled,
                                     onToggle = { next ->
                                         haptics.toggle(next)
                                         controller.setQuickToggleChecked(toggleId, next)
                                     },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier.fillMaxWidth()
                                 )
-                            }
-                            if (rowIds.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
                             }
                         }
                     }
                 }
             }
         }
+    }
 
-        // 5. Whisper-Quiet Technical Diagnostics Pill
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 2.dp, bottom = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            val statusText = if (dolbyOn) {
-                stringResource(R.string.ov_status_footer_ready)
-            } else {
-                stringResource(R.string.ov_status_footer_bypass)
-            }
-            val dotColor = when {
-                hasConflict -> MaterialTheme.colorScheme.error
-                dolbyOn -> MaterialTheme.colorScheme.primary
-                else -> MaterialTheme.colorScheme.outline
-            }
-            Surface(
-                onClick = {
-                    haptics.click()
-                    showDiagnosticsSheet = true
-                },
-                shape = RoundedCornerShape(50),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
-                modifier = Modifier.height(34.dp)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 15.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+    val diagnosticsContent = remember {
+        movableContentOf<DaxTuneController, () -> Unit> { controller, onOpen ->
+            val dolbyOn = controller.dolbyProcessingEnabled
+            val diffCount = controller.currentDiff.entries.size
+            val hasConflict = controller.env?.externalMod?.conflictWithDaxTune == true
+            val haptics = rememberDaxHaptics()
+            DashboardEntry(entryKey = "diagnostics", index = 3) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp, bottom = 8.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(dotColor)
-                    )
-                    Text(
-                        text = if (diffCount > 0) "$statusText · $diffCount" else statusText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        softWrap = false
-                    )
+                    val statusText = if (dolbyOn) {
+                        stringResource(R.string.ov_status_footer_ready)
+                    } else {
+                        stringResource(R.string.ov_status_footer_bypass)
+                    }
+                    val dotColor = when {
+                        hasConflict -> MaterialTheme.colorScheme.error
+                        dolbyOn -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.outline
+                    }
+                    Surface(
+                        onClick = {
+                            haptics.click()
+                            onOpen()
+                        },
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 15.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(dotColor)
+                            )
+                            Text(
+                                text = if (diffCount > 0) "$statusText · $diffCount" else statusText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    val scrollState = rememberScrollState()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= DaxDimens.dashboardTwoPaneMinWidth
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = DaxDimens.screenHorizontal, vertical = DaxDimens.screenVertical),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            AnimatedVisibility(
+                visible = hasConflict,
+                enter = expandVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeIn(),
+                exit = shrinkVertically(MaterialTheme.motionScheme.defaultSpatialSpec()) + fadeOut()
+            ) {
+                val modName = env?.externalMod?.moduleId?.ifBlank { "unknown" }.orEmpty()
+                val srcPath = env?.externalMod?.sourcePath.orEmpty()
+                val canQuarantine = srcPath.startsWith("/data/adb/modules/") &&
+                    srcPath.endsWith(".xml", ignoreCase = true)
+                val canRebase = (controller.savedCommittedPatch?.entries?.isNotEmpty() == true ||
+                    controller.currentDiff.entries.isNotEmpty()) &&
+                    !controller.liveMountedXmlRaw.isNullOrBlank()
+                val rebasedMsg = stringResource(R.string.conflict_rebased_banner)
+                val quarantinedMsg = stringResource(R.string.conflict_quarantined_banner, modName)
+                ConflictAlertCard(
+                    moduleName = modName,
+                    sourcePath = srcPath,
+                    canRebase = canRebase,
+                    canQuarantine = canQuarantine,
+                    isBusy = controller.isResolvingConflict,
+                    onRebase = {
+                        haptics.click()
+                        controller.rebaseSavedPatchOntoExternalMod(rebasedMsg)
+                    },
+                    onQuarantine = {
+                        haptics.click()
+                        controller.quarantineConflictingModXml(quarantinedMsg)
+                    },
+                    onOpenSettings = {
+                        haptics.click()
+                        onOpenSettings()
+                    }
+                )
+            }
+
+            if (isWide) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(
+                        modifier = Modifier.weight(0.42f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        heroContent(controller, isVisible)
+                        diagnosticsContent(controller) { showDiagnosticsSheet = true }
+                    }
+                    Column(
+                        modifier = Modifier.weight(0.58f),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        profilesContent(controller)
+                        quickSoundContent(controller) { showQuickEditorSheet = true }
+                    }
+                }
+            } else {
+                heroContent(controller, isVisible)
+                profilesContent(controller)
+                quickSoundContent(controller) { showQuickEditorSheet = true }
+                diagnosticsContent(controller) { showDiagnosticsSheet = true }
             }
         }
     }
@@ -335,10 +418,10 @@ fun DashboardScreen(
             SheetValue.Hidden,
             setOf(SheetValue.Hidden, SheetValue.Expanded)
         )
-        ModalBottomSheet(
+        DaxPredictiveModalSheet(
             onDismissRequest = { showQuickEditorSheet = false },
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            shape = DaxShapeTokens.sheet
         ) {
             QuickTogglesEditorSheetContent(
                 activeIds = controller.quickToggleIds,
@@ -368,10 +451,10 @@ fun DashboardScreen(
             SheetValue.Hidden,
             setOf(SheetValue.Hidden, SheetValue.Expanded)
         )
-        ModalBottomSheet(
+        DaxPredictiveModalSheet(
             onDismissRequest = { showDiagnosticsSheet = false },
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            shape = DaxShapeTokens.sheet
         ) {
             DiagnosticsSheetContent(
                 controller = controller,
@@ -379,6 +462,51 @@ fun DashboardScreen(
                 routeDisplay = routeDisplay,
                 diffCount = diffCount
             )
+        }
+    }
+}
+
+private val dashboardEntryStateSaver = listSaver<MutableTransitionState<Boolean>, Boolean>(
+    save = { listOf(it.targetState) },
+    restore = { saved -> MutableTransitionState(saved.firstOrNull() ?: true).apply { targetState = true } }
+)
+
+@Composable
+private fun DashboardEntry(
+    entryKey: String,
+    index: Int,
+    content: @Composable () -> Unit
+) {
+    key(entryKey) {
+        // Saveable so the one-time stagger does not replay when returning to Overview
+        // (SaveableStateProvider keeps the saved state per tab), across config changes,
+        // pane moves (movableContentOf), and process-death restore.
+        val visibleState = rememberSaveable(entryKey, saver = dashboardEntryStateSaver) {
+            MutableTransitionState(false).apply {
+                targetState = true
+            }
+        }
+        val delayMillis = index * 55
+        val animationSpec = tween<IntOffset>(
+            durationMillis = 240,
+            delayMillis = delayMillis,
+            easing = FastOutSlowInEasing
+        )
+
+        AnimatedVisibility(
+            visibleState = visibleState,
+            enter = fadeIn(
+                animationSpec = tween(
+                    durationMillis = 220,
+                    delayMillis = delayMillis,
+                    easing = FastOutSlowInEasing
+                )
+            ) + slideInVertically(
+                initialOffsetY = { fullHeight -> -(fullHeight / 7) },
+                animationSpec = animationSpec
+            )
+        ) {
+            content()
         }
     }
 }
@@ -477,9 +605,10 @@ private fun QuickTogglesEditorSheetContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            QuickSoundGlyph(
-                                kind = id,
-                                color = MaterialTheme.colorScheme.primary,
+                            Icon(
+                                imageVector = DaxIcons.forQuickToggle(id),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
@@ -495,9 +624,10 @@ private fun QuickTogglesEditorSheetContent(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onMove(id, -1) }
                             ) {
-                                ChevronVerticalGlyph(
-                                    up = true,
-                                    color = upColor,
+                                Icon(
+                                    imageVector = DaxIcons.ChevronUp,
+                                    contentDescription = stringResource(R.string.ov_cd_move_up),
+                                    tint = upColor,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -506,9 +636,10 @@ private fun QuickTogglesEditorSheetContent(
                                 containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 onClick = { onMove(id, +1) }
                             ) {
-                                ChevronVerticalGlyph(
-                                    up = false,
-                                    color = downColor,
+                                Icon(
+                                    imageVector = DaxIcons.ChevronDown,
+                                    contentDescription = stringResource(R.string.ov_cd_move_down),
+                                    tint = downColor,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -517,9 +648,10 @@ private fun QuickTogglesEditorSheetContent(
                                 containerColor = MaterialTheme.colorScheme.errorContainer,
                                 onClick = { onRemove(id) }
                             ) {
-                                PlusMinusGlyph(
-                                    isPlus = false,
-                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                Icon(
+                                    imageVector = DaxIcons.Minus,
+                                    contentDescription = stringResource(R.string.ov_cd_remove_quick_toggle),
+                                    tint = MaterialTheme.colorScheme.onErrorContainer,
                                     modifier = Modifier.size(14.dp)
                                 )
                             }
@@ -568,9 +700,10 @@ private fun QuickTogglesEditorSheetContent(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            QuickSoundGlyph(
-                                kind = id,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            Icon(
+                                imageVector = DaxIcons.forQuickToggle(id),
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(19.dp)
                             )
                             Text(
@@ -587,9 +720,10 @@ private fun QuickTogglesEditorSheetContent(
                                 modifier = Modifier.size(30.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    PlusMinusGlyph(
-                                        isPlus = true,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    Icon(
+                                        imageVector = DaxIcons.Plus,
+                                        contentDescription = stringResource(R.string.ov_cd_add_quick_toggle),
+                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
                                         modifier = Modifier.size(14.dp)
                                     )
                                 }
@@ -630,7 +764,7 @@ private fun DiagnosticsSheetContent(
     diffCount: Int
 ) {
     LaunchedEffect(Unit) {
-        controller.refreshLiveDolbyState(syncSelectedTuning = false)
+        controller.detectActiveAudioRoute(autoSelect = false)
     }
 
     val mod = env.externalMod
@@ -790,8 +924,7 @@ private fun DiagnosticsSheetContent(
                                 )
                                 Text(
                                     text = entry.value.take(28),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace
+                                    style = DaxTextStyles.monoLabelSmall
                                 )
                             }
                         }
@@ -800,6 +933,63 @@ private fun DiagnosticsSheetContent(
             }
         }
     }
+}
+
+/**
+ * Elapsed clock that only advances while [isVisible] is true.
+ *
+ * Freezes (retaining the accumulated value) while hidden: the
+ * [LaunchedEffect] keyed on [isVisible] cancels its frame loop when hidden, and
+ * when shown again it resumes from the retained total. The first frame after
+ * (re)start only establishes the baseline, so hidden time is never counted and
+ * no jump occurs on resume. Returns total visible milliseconds since first
+ * composition at this call site.
+ */
+@Composable
+private fun rememberPausedElapsedMillis(isVisible: Boolean): Long {
+    var elapsedMillis by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(isVisible) {
+        if (!isVisible) return@LaunchedEffect
+        var lastFrameMillis: Long? = null
+        while (true) {
+            val frameMillis = withInfiniteAnimationFrameMillis { it }
+            val last = lastFrameMillis
+            if (last != null && frameMillis > last) {
+                elapsedMillis += frameMillis - last
+            }
+            lastFrameMillis = frameMillis
+        }
+    }
+    return elapsedMillis
+}
+
+/** Wave phase for the 5200ms linear Restart tween: 0f..2PI over one period. */
+private fun wavePhaseFromElapsed(elapsedMillis: Long): Float {
+    val periodMillis = 5200L
+    val withinPeriod = (elapsedMillis % periodMillis).toFloat()
+    return (2.0 * PI).toFloat() * (withinPeriod / periodMillis.toFloat())
+}
+
+/**
+ * Power-pulse alpha exactly matching infiniteRepeatable(
+ * tween(900ms) with default easing, Reverse) from 0.55f to 1f.
+ *
+ * Compose's repeatable spec maps play time first (odd iterations reversed:
+ * (iter+1)*900 - t), then applies easing to that time. So a reversed leg uses
+ * easing(1 - frac), NOT the mirror 1 - easing(frac); with the default
+ * FastOutSlowInEasing these differ mid-leg.
+ */
+private fun powerAlphaFromElapsed(elapsedMillis: Long): Float {
+    val durationMillis = 900L
+    val iteration = elapsedMillis / durationMillis
+    val withinIteration = (elapsedMillis % durationMillis).toFloat()
+    val fraction = withinIteration / durationMillis.toFloat()
+    val easedFraction = if (iteration % 2L == 0L) {
+        FastOutSlowInEasing.transform(fraction)
+    } else {
+        FastOutSlowInEasing.transform(1f - fraction)
+    }
+    return 0.55f + (1f - 0.55f) * easedFraction
 }
 
 @Composable
@@ -836,73 +1026,181 @@ private fun DiagLine(label: String, value: String) {
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.bodySmall,
-            fontFamily = FontFamily.Monospace,
+            style = DaxTextStyles.monoBodySmall,
             color = MaterialTheme.colorScheme.onSurface
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun ConflictAlertCard(
+    moduleName: String,
+    sourcePath: String,
+    canRebase: Boolean,
+    canQuarantine: Boolean,
+    isBusy: Boolean,
+    onRebase: () -> Unit,
+    onQuarantine: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    var showQuarantineDialog by rememberSaveable { mutableStateOf(false) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaxShapeTokens.card,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.28f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.14f),
+                    modifier = Modifier.size(36.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = DaxIcons.Warning,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = stringResource(R.string.conflict_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        text = stringResource(R.string.conflict_body, moduleName, sourcePath),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
+                    )
+                }
+                if (isBusy) {
+                    ExpressiveLoadingIndicator(size = 24.dp)
+                }
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (canRebase) {
+                    Button(
+                        onClick = onRebase,
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.conflict_action_rebase),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+                if (canQuarantine) {
+                    FilledTonalButton(
+                        onClick = { showQuarantineDialog = true },
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.72f),
+                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.conflict_action_takeover),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+                if (!canRebase && !canQuarantine) {
+                    FilledTonalButton(
+                        onClick = onOpenSettings,
+                        enabled = !isBusy,
+                        shapes = ButtonDefaults.shapes(),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        colors = ButtonDefaults.filledTonalButtonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        )
+                    ) {
+                        Text(
+                            text = stringResource(R.string.nav_settings),
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showQuarantineDialog) {
+        AlertDialog(
+            onDismissRequest = { showQuarantineDialog = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            title = {
+                Text(
+                    text = stringResource(R.string.conflict_takeover_dialog_title),
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = stringResource(R.string.conflict_takeover_dialog_body, moduleName),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showQuarantineDialog = false
+                        onQuarantine()
+                    },
+                    shapes = ButtonDefaults.shapes()
+                ) {
+                    Text(stringResource(R.string.conflict_takeover_dialog_confirm))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showQuarantineDialog = false },
+                    shapes = ButtonDefaults.shapes()
+                ) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
         )
     }
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun ConflictAlertCard(
-    moduleName: String,
-    sourcePath: String,
-    onOpenSettings: () -> Unit
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            WarningGlyph(
-                color = MaterialTheme.colorScheme.onErrorContainer,
-                modifier = Modifier.size(22.dp)
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(2.dp)
-            ) {
-                Text(
-                    text = stringResource(R.string.conflict_title),
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
-                Text(
-                    text = stringResource(R.string.conflict_body, moduleName, sourcePath),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.88f)
-                )
-            }
-            FilledTonalButton(
-                onClick = onOpenSettings,
-                shapes = ButtonDefaults.shapes(),
-                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                colors = ButtonDefaults.filledTonalButtonColors(
-                    containerColor = MaterialTheme.colorScheme.error,
-                    contentColor = MaterialTheme.colorScheme.onError
-                )
-            ) {
-                Text(
-                    text = stringResource(R.string.nav_settings),
-                    style = MaterialTheme.typography.labelMedium
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3ExpressiveApi::class)
-@Composable
 private fun AtmosRemoteHeroCard(
+    isVisible: Boolean = true,
     dolbyEnabled: Boolean,
     isToggling: Boolean,
     isAutoSaving: Boolean,
@@ -967,6 +1265,11 @@ private fun AtmosRemoteHeroCard(
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "powerOrbCorner"
     )
+    // Exactly equivalent to the previous infiniteRepeatable(900ms tween, Reverse)
+    // 0.55f -> 1f pulse: tween applies default easing to the (possibly time-reversed)
+    // play time, i.e. forward easing(frac), reversed easing(1 - frac).
+    val powerPulseElapsedMillis = rememberPausedElapsedMillis(isVisible)
+    val powerPulseAlpha = powerAlphaFromElapsed(powerPulseElapsedMillis)
 
     val waveEnergy = if (dolbyEnabled) {
         0.58f + (activeFeatureCount.coerceIn(0, 6) * 0.07f)
@@ -976,12 +1279,13 @@ private fun AtmosRemoteHeroCard(
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = CardDefaults.cardColors(containerColor = containerColor),
         border = BorderStroke(1.dp, borderColor)
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             AtmosWaveBackdrop(
+                isVisible = isVisible,
                 active = dolbyEnabled,
                 energy = waveEnergy,
                 waveColor = if (dolbyEnabled) {
@@ -991,7 +1295,7 @@ private fun AtmosRemoteHeroCard(
                 },
                 modifier = Modifier
                     .matchParentSize()
-                    .clip(RoundedCornerShape(28.dp))
+                    .clip(MaterialTheme.shapes.extraLarge)
             )
 
             Column(
@@ -1014,7 +1318,7 @@ private fun AtmosRemoteHeroCard(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = DaxShapeTokens.pill,
                         color = if (dolbyEnabled) {
                             MaterialTheme.colorScheme.surface.copy(alpha = 0.55f)
                         } else {
@@ -1029,9 +1333,15 @@ private fun AtmosRemoteHeroCard(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(7.dp)
                         ) {
-                            RouteDeviceGlyph(
-                                routeLabel = rawRouteLabel,
-                                color = contentColor,
+                            Icon(
+                                imageVector = when {
+                                    rawRouteLabel.contains("bluetooth", ignoreCase = true) -> DaxIcons.Bluetooth
+                                    rawRouteLabel.contains("headphone", ignoreCase = true) ||
+                                        rawRouteLabel.contains("usb", ignoreCase = true) -> DaxIcons.Headphones
+                                    else -> DaxIcons.Speaker
+                                },
+                                contentDescription = null,
+                                tint = contentColor,
                                 modifier = Modifier.size(15.dp)
                             )
                             Text(
@@ -1063,7 +1373,7 @@ private fun AtmosRemoteHeroCard(
                             when (state) {
                                 1 -> {
                                     Surface(
-                                        shape = RoundedCornerShape(50),
+                                        shape = DaxShapeTokens.pill,
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f),
                                         modifier = Modifier.height(30.dp)
                                     ) {
@@ -1084,7 +1394,7 @@ private fun AtmosRemoteHeroCard(
                                 2 -> {
                                     Surface(
                                         onClick = onReset,
-                                        shape = RoundedCornerShape(50),
+                                        shape = DaxShapeTokens.pill,
                                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
                                         border = BorderStroke(
                                             1.dp,
@@ -1097,8 +1407,10 @@ private fun AtmosRemoteHeroCard(
                                             verticalAlignment = Alignment.CenterVertically,
                                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                                         ) {
-                                            ResetArrowGlyph(
-                                                color = MaterialTheme.colorScheme.error,
+                                            Icon(
+                                                imageVector = DaxIcons.Reset,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
@@ -1140,10 +1452,11 @@ private fun AtmosRemoteHeroCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val statusSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
                         AnimatedContent(
                             targetState = dolbyEnabled,
                             transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(120))
+                                fadeIn(statusSpec) togetherWith fadeOut(statusSpec)
                             },
                             label = "atmosStatusText"
                         ) { enabled ->
@@ -1170,8 +1483,10 @@ private fun AtmosRemoteHeroCard(
                             .clickable(enabled = !isToggling, onClick = onToggleDolby)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            PowerSymbolGlyph(
-                                color = powerOrbFg,
+                            Icon(
+                                imageVector = DaxIcons.Power,
+                                contentDescription = stringResource(R.string.ov_cd_dolby_power),
+                                tint = powerOrbFg.copy(alpha = if (isToggling) powerPulseAlpha else 1f),
                                 modifier = Modifier.size(26.dp)
                             )
                         }
@@ -1186,13 +1501,12 @@ private fun AtmosRemoteHeroCard(
                     ) {
                         if (daxVersionLabel.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = DaxShapeTokens.pill,
                                 color = contentColor.copy(alpha = 0.10f)
                             ) {
                                 Text(
                                     text = daxVersionLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontFamily = FontFamily.Monospace,
+                                    style = DaxTextStyles.monoLabelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     color = contentColor,
                                     maxLines = 1,
@@ -1203,7 +1517,7 @@ private fun AtmosRemoteHeroCard(
                         }
                         if (customBinaryModId.isNotBlank()) {
                             Surface(
-                                shape = RoundedCornerShape(50),
+                                shape = DaxShapeTokens.pill,
                                 color = MaterialTheme.colorScheme.tertiaryContainer
                             ) {
                                 Text(
@@ -1241,26 +1555,26 @@ private fun AtmosRemoteHeroCard(
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AtmosWaveBackdrop(
+    isVisible: Boolean = true,
     active: Boolean,
     energy: Float,
     waveColor: Color,
     modifier: Modifier = Modifier
 ) {
-    val infiniteTransition = rememberInfiniteTransition(label = "atmosWave")
-    val phase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = (2.0 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 5200, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "atmosWavePhase"
-    )
+    // Exactly equivalent to the previous 5200ms LinearEasing Restart phase:
+    // phase = 2PI * ((elapsed mod 5200) / 5200), frozen while hidden.
+    val elapsedMillis = rememberPausedElapsedMillis(isVisible)
+    val phase = wavePhaseFromElapsed(elapsedMillis)
     val animatedEnergy by animateFloatAsState(
         targetValue = if (active) energy else 0.03f,
         animationSpec = MaterialTheme.motionScheme.slowSpatialSpec(),
         label = "atmosWaveEnergy"
     )
+    val paths = remember { List(3) { Path() } }
+    val frequencyMultipliers = remember { floatArrayOf(1.0f, 1.65f, 0.7f) }
+    val amplitudeMultipliers = remember { floatArrayOf(1.0f, 0.65f, 0.45f) }
+    val alphaMultipliers = remember { floatArrayOf(0.14f, 0.09f, 0.06f) }
+    val speedMultipliers = remember { floatArrayOf(1f, -1f, 2f) }
 
     Canvas(modifier = modifier) {
         val w = size.width
@@ -1269,15 +1583,11 @@ private fun AtmosWaveBackdrop(
         val maxAmp = h * 0.14f * animatedEnergy
         val steps = 48
 
-        val layers = listOf(
-            Triple(1.0f, 1.0f, 0.14f),
-            Triple(1.65f, 0.65f, 0.09f),
-            Triple(0.7f, 0.45f, 0.06f)
-        )
-        val speedMultipliers = listOf(1f, -1f, 2f)
-
-        layers.forEachIndexed { idx, (freqMul, ampMul, alpha) ->
-            val path = Path()
+        paths.forEachIndexed { idx, path ->
+            val freqMul = frequencyMultipliers[idx]
+            val ampMul = amplitudeMultipliers[idx]
+            val alpha = alphaMultipliers[idx]
+            path.rewind()
             val layerPhase = phase * speedMultipliers[idx] + idx * 1.4f
             for (i in 0..steps) {
                 val t = i / steps.toFloat()
@@ -1306,12 +1616,18 @@ private fun QuickSoundTile(
     kind: QuickToggleId,
     label: String,
     checked: Boolean,
+    dolbyEnabled: Boolean,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val activeAccent = checked && dolbyEnabled
     val container by animateColorAsState(
         targetValue = if (checked) {
-            MaterialTheme.colorScheme.primaryContainer
+            if (activeAccent) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            }
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
@@ -1320,7 +1636,11 @@ private fun QuickSoundTile(
     )
     val border by animateColorAsState(
         targetValue = if (checked) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            if (activeAccent) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            }
         } else {
             MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
         },
@@ -1329,7 +1649,11 @@ private fun QuickSoundTile(
     )
     val fg by animateColorAsState(
         targetValue = if (checked) {
-            MaterialTheme.colorScheme.onPrimaryContainer
+            if (activeAccent) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
         } else {
             MaterialTheme.colorScheme.onSurface
         },
@@ -1338,7 +1662,11 @@ private fun QuickSoundTile(
     )
     val pillBg by animateColorAsState(
         targetValue = if (checked) {
-            MaterialTheme.colorScheme.primary
+            if (activeAccent) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.secondaryContainer
+            }
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
@@ -1347,7 +1675,11 @@ private fun QuickSoundTile(
     )
     val pillFg by animateColorAsState(
         targetValue = if (checked) {
-            MaterialTheme.colorScheme.onPrimary
+            if (activeAccent) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            }
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
@@ -1373,9 +1705,16 @@ private fun QuickSoundTile(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                QuickSoundGlyph(
-                    kind = kind,
-                    color = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                Icon(
+                    imageVector = DaxIcons.forQuickToggle(kind),
+                    contentDescription = null,
+                    tint = if (activeAccent) {
+                        MaterialTheme.colorScheme.primary
+                    } else if (checked) {
+                        MaterialTheme.colorScheme.onSecondaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                     modifier = Modifier.size(21.dp)
                 )
                 Surface(
@@ -1421,304 +1760,4 @@ private fun quickToggleLabel(id: QuickToggleId): String = when (id) {
     QuickToggleId.SURROUND_DECODER -> stringResource(R.string.ov_toggle_surround_decoder)
     QuickToggleId.BASS_MBDRC -> stringResource(R.string.ov_toggle_bass_mbdrc)
     QuickToggleId.VOLUME_MODELER -> stringResource(R.string.ov_toggle_volume_modeler)
-}
-
-// =====================================================================
-// Crisp Compose Canvas Vector Glyphs (zero material-icons-extended)
-// =====================================================================
-
-@Composable
-private fun PowerSymbolGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val strokeWidth = w * 0.12f
-        val inset = w * 0.15f
-        drawArc(
-            color = color,
-            startAngle = -52f,
-            sweepAngle = 284f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(w - inset * 2f, h - inset * 2f),
-            style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
-        )
-        drawLine(
-            color = color,
-            start = Offset(w * 0.5f, h * 0.08f),
-            end = Offset(w * 0.5f, h * 0.48f),
-            strokeWidth = strokeWidth,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-@Composable
-private fun RouteDeviceGlyph(routeLabel: String, color: Color, modifier: Modifier = Modifier) {
-    val lower = routeLabel.lowercase()
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.11f
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when {
-            lower.contains("bluetooth") -> {
-                val p = Path().apply {
-                    moveTo(w * 0.30f, h * 0.28f)
-                    lineTo(w * 0.72f, h * 0.70f)
-                    lineTo(w * 0.50f, h * 0.88f)
-                    lineTo(w * 0.50f, h * 0.12f)
-                    lineTo(w * 0.72f, h * 0.30f)
-                    lineTo(w * 0.30f, h * 0.72f)
-                }
-                drawPath(p, color, style = stroke)
-            }
-            lower.contains("headphone") || lower.contains("usb") -> {
-                drawArc(
-                    color = color,
-                    startAngle = 180f,
-                    sweepAngle = 180f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.16f, h * 0.16f),
-                    size = Size(w * 0.68f, h * 0.68f),
-                    style = stroke
-                )
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.12f, h * 0.52f),
-                    size = Size(w * 0.20f, h * 0.34f),
-                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
-                )
-                drawRoundRect(
-                    color = color,
-                    topLeft = Offset(w * 0.68f, h * 0.52f),
-                    size = Size(w * 0.20f, h * 0.34f),
-                    cornerRadius = CornerRadius(w * 0.08f, w * 0.08f)
-                )
-            }
-            else -> {
-                val speakerBody = Path().apply {
-                    moveTo(w * 0.14f, h * 0.38f)
-                    lineTo(w * 0.34f, h * 0.38f)
-                    lineTo(w * 0.56f, h * 0.18f)
-                    lineTo(w * 0.56f, h * 0.82f)
-                    lineTo(w * 0.34f, h * 0.62f)
-                    lineTo(w * 0.14f, h * 0.62f)
-                    close()
-                }
-                drawPath(speakerBody, color)
-                drawArc(
-                    color = color,
-                    startAngle = -42f,
-                    sweepAngle = 84f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.44f, h * 0.26f),
-                    size = Size(w * 0.42f, h * 0.48f),
-                    style = stroke
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ResetArrowGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = w * 0.14f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawArc(
-            color = color,
-            startAngle = -140f,
-            sweepAngle = 275f,
-            useCenter = false,
-            topLeft = Offset(w * 0.14f, h * 0.14f),
-            size = Size(w * 0.72f, h * 0.72f),
-            style = stroke
-        )
-        val arrow = Path().apply {
-            moveTo(w * 0.12f, h * 0.14f)
-            lineTo(w * 0.18f, h * 0.40f)
-            lineTo(w * 0.42f, h * 0.30f)
-        }
-        drawPath(arrow, color, style = stroke)
-    }
-}
-
-@Composable
-private fun WarningGlyph(color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = w * 0.10f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val tri = Path().apply {
-            moveTo(w * 0.50f, h * 0.12f)
-            lineTo(w * 0.90f, h * 0.86f)
-            lineTo(w * 0.10f, h * 0.86f)
-            close()
-        }
-        drawPath(tri, color, style = stroke)
-        drawLine(
-            color = color,
-            start = Offset(w * 0.50f, h * 0.38f),
-            end = Offset(w * 0.50f, h * 0.60f),
-            strokeWidth = w * 0.10f,
-            cap = StrokeCap.Round
-        )
-        drawCircle(color = color, radius = w * 0.06f, center = Offset(w * 0.50f, h * 0.73f))
-    }
-}
-
-@Composable
-private fun ChevronVerticalGlyph(up: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val stroke = Stroke(width = w * 0.15f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val p = Path().apply {
-            if (up) {
-                moveTo(w * 0.22f, h * 0.64f)
-                lineTo(w * 0.50f, h * 0.34f)
-                lineTo(w * 0.78f, h * 0.64f)
-            } else {
-                moveTo(w * 0.22f, h * 0.36f)
-                lineTo(w * 0.50f, h * 0.66f)
-                lineTo(w * 0.78f, h * 0.36f)
-            }
-        }
-        drawPath(p, color, style = stroke)
-    }
-}
-
-@Composable
-private fun PlusMinusGlyph(isPlus: Boolean, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.15f
-        drawLine(color, Offset(w * 0.22f, h * 0.50f), Offset(w * 0.78f, h * 0.50f), sw, StrokeCap.Round)
-        if (isPlus) {
-            drawLine(color, Offset(w * 0.50f, h * 0.22f), Offset(w * 0.50f, h * 0.78f), sw, StrokeCap.Round)
-        }
-    }
-}
-
-@Composable
-private fun QuickSoundGlyph(kind: QuickToggleId, color: Color, modifier: Modifier = Modifier) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val sw = w * 0.105f
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (kind) {
-            QuickToggleId.BASS -> {
-                drawCircle(color, radius = w * 0.41f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
-                drawCircle(color, radius = w * 0.17f, center = Offset(w * 0.5f, h * 0.5f))
-            }
-            QuickToggleId.SURROUND -> {
-                drawCircle(color, radius = w * 0.12f, center = Offset(w * 0.5f, h * 0.5f))
-                drawArc(
-                    color = color,
-                    startAngle = -55f,
-                    sweepAngle = 110f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.12f),
-                    size = Size(w * 0.76f, h * 0.76f),
-                    style = stroke
-                )
-                drawArc(
-                    color = color,
-                    startAngle = 125f,
-                    sweepAngle = 110f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.12f, h * 0.12f),
-                    size = Size(w * 0.76f, h * 0.76f),
-                    style = stroke
-                )
-            }
-            QuickToggleId.DIALOGUE -> {
-                drawLine(color, Offset(w * 0.18f, h * 0.40f), Offset(w * 0.18f, h * 0.60f), sw, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.39f, h * 0.18f), Offset(w * 0.39f, h * 0.82f), sw, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.61f, h * 0.28f), Offset(w * 0.61f, h * 0.72f), sw, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.82f, h * 0.38f), Offset(w * 0.82f, h * 0.62f), sw, StrokeCap.Round)
-            }
-            QuickToggleId.LEVELER -> {
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.12f, h * 0.24f), Offset(w * 0.88f, h * 0.24f), sw * 0.85f, StrokeCap.Round)
-                drawLine(color.copy(alpha = 0.55f), Offset(w * 0.12f, h * 0.76f), Offset(w * 0.88f, h * 0.76f), sw * 0.85f, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.16f, h * 0.50f), Offset(w * 0.84f, h * 0.50f), sw * 1.15f, StrokeCap.Round)
-                drawCircle(color, radius = w * 0.11f, center = Offset(w * 0.50f, h * 0.50f))
-            }
-            QuickToggleId.GEQ -> {
-                val xs = listOf(0.22f, 0.50f, 0.78f)
-                val knobs = listOf(0.62f, 0.32f, 0.50f)
-                xs.forEachIndexed { idx, xf ->
-                    drawLine(color.copy(alpha = 0.45f), Offset(w * xf, h * 0.16f), Offset(w * xf, h * 0.84f), sw * 0.9f, StrokeCap.Round)
-                    drawCircle(color, radius = w * 0.10f, center = Offset(w * xf, h * knobs[idx]))
-                }
-            }
-            QuickToggleId.PEQ -> {
-                val curve = Path().apply {
-                    moveTo(w * 0.10f, h * 0.66f)
-                    cubicTo(w * 0.32f, h * 0.66f, w * 0.36f, h * 0.22f, w * 0.52f, h * 0.26f)
-                    cubicTo(w * 0.68f, h * 0.30f, w * 0.72f, h * 0.72f, w * 0.90f, h * 0.56f)
-                }
-                drawPath(curve, color, style = stroke)
-                drawCircle(color, radius = w * 0.09f, center = Offset(w * 0.52f, h * 0.26f))
-            }
-            QuickToggleId.IEQ -> {
-                val p = Path().apply {
-                    moveTo(w * 0.50f, h * 0.12f)
-                    lineTo(w * 0.60f, h * 0.40f)
-                    lineTo(w * 0.88f, h * 0.50f)
-                    lineTo(w * 0.60f, h * 0.60f)
-                    lineTo(w * 0.50f, h * 0.88f)
-                    lineTo(w * 0.40f, h * 0.60f)
-                    lineTo(w * 0.12f, h * 0.50f)
-                    lineTo(w * 0.40f, h * 0.40f)
-                    close()
-                }
-                drawPath(p, color, style = stroke)
-            }
-            QuickToggleId.OPTIMIZER -> {
-                drawLine(color.copy(alpha = 0.45f), Offset(w * 0.12f, h * 0.50f), Offset(w * 0.88f, h * 0.50f), sw * 0.8f, StrokeCap.Round)
-                val p = Path().apply {
-                    moveTo(w * 0.14f, h * 0.72f)
-                    lineTo(w * 0.42f, h * 0.32f)
-                    lineTo(w * 0.64f, h * 0.58f)
-                    lineTo(w * 0.86f, h * 0.24f)
-                }
-                drawPath(p, color, style = stroke)
-            }
-            QuickToggleId.VIRTUAL_BASS -> {
-                drawCircle(color, radius = w * 0.15f, center = Offset(w * 0.5f, h * 0.5f))
-                drawCircle(color.copy(alpha = 0.65f), radius = w * 0.30f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
-                drawCircle(color.copy(alpha = 0.35f), radius = w * 0.44f, center = Offset(w * 0.5f, h * 0.5f), style = stroke)
-            }
-            QuickToggleId.SURROUND_DECODER -> {
-                drawRoundRect(color, Offset(w * 0.14f, h * 0.14f), Size(w * 0.24f, h * 0.24f), CornerRadius(w * 0.06f))
-                drawRoundRect(color, Offset(w * 0.62f, h * 0.14f), Size(w * 0.24f, h * 0.24f), CornerRadius(w * 0.06f))
-                drawRoundRect(color, Offset(w * 0.14f, h * 0.62f), Size(w * 0.24f, h * 0.24f), CornerRadius(w * 0.06f))
-                drawRoundRect(color, Offset(w * 0.62f, h * 0.62f), Size(w * 0.24f, h * 0.24f), CornerRadius(w * 0.06f))
-                drawCircle(color, radius = w * 0.10f, center = Offset(w * 0.50f, h * 0.50f))
-            }
-            QuickToggleId.BASS_MBDRC -> {
-                drawLine(color, Offset(w * 0.20f, h * 0.78f), Offset(w * 0.20f, h * 0.28f), sw * 1.25f, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.50f, h * 0.78f), Offset(w * 0.50f, h * 0.44f), sw * 1.25f, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.80f, h * 0.78f), Offset(w * 0.80f, h * 0.58f), sw * 1.25f, StrokeCap.Round)
-            }
-            QuickToggleId.VOLUME_MODELER -> {
-                drawArc(
-                    color = color,
-                    startAngle = 140f,
-                    sweepAngle = 260f,
-                    useCenter = false,
-                    topLeft = Offset(w * 0.14f, h * 0.14f),
-                    size = Size(w * 0.72f, h * 0.72f),
-                    style = stroke
-                )
-                drawLine(color, Offset(w * 0.50f, h * 0.52f), Offset(w * 0.72f, h * 0.30f), sw, StrokeCap.Round)
-                drawCircle(color, radius = w * 0.09f, center = Offset(w * 0.50f, h * 0.52f))
-            }
-        }
-    }
 }

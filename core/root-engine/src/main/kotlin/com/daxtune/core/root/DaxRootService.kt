@@ -50,7 +50,8 @@ class DaxRootService : RootService() {
             MSG_PROBE_DEVICE -> {
                 val backupDir = File(req.getString(KEY_BACKUP_DIR, "/data/local/tmp/daxtune_backup"))
                 val liveDapVer = effectTransport.queryDapCoreVersion()
-                val env = DolbyRootOperations.probeEnvironment(backupDir, liveDapVer)
+                val liveDeviceIds = effectTransport.queryAllSelectedTuningDevices()
+                val env = DolbyRootOperations.probeEnvironment(backupDir, liveDapVer, liveDeviceIds)
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
                     putInt(KEY_UID, env.rootUid)
@@ -81,6 +82,8 @@ class DaxRootService : RootService() {
                     putBoolean(KEY_MODULE_INSTALLED, env.daxTuneModuleInstalled)
                     putStringArrayList(KEY_TUNING_PORTS, ArrayList(env.activeTuningsByPort.keys))
                     putStringArrayList(KEY_TUNING_NAMES, ArrayList(env.activeTuningsByPort.values))
+                    putString(KEY_QUARANTINE_MOD_ID, env.quarantinedModuleId)
+                    putString(KEY_QUARANTINE_ORIG_PATH, env.quarantinedOriginalPath)
                 }
             }
 
@@ -88,11 +91,13 @@ class DaxRootService : RootService() {
                 val xmlPath = req.getString(KEY_XML_PATH, "")
                 val ipcDir = File(req.getString(KEY_IPC_DIR, ""))
                 val backupDir = File(req.getString(KEY_BACKUP_DIR, ""))
-                val (activeOut, oemOut) = DolbyRootOperations.loadXmlLayersToIpc(xmlPath, ipcDir, backupDir)
+                val layers = DolbyRootOperations.loadXmlLayersToIpc(xmlPath, ipcDir, backupDir)
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
-                    putString(KEY_ACTIVE_IPC_FILE, activeOut)
-                    putString(KEY_OEM_IPC_FILE, oemOut)
+                    putString(KEY_ACTIVE_IPC_FILE, layers.activePath)
+                    putString(KEY_OEM_IPC_FILE, layers.oemPath)
+                    putString(KEY_LIVE_MOUNTED_IPC_FILE, layers.liveMountedPath)
+                    putString(KEY_SAVED_PATCH_IPC_FILE, layers.savedPatchPath)
                 }
             }
 
@@ -138,7 +143,8 @@ class DaxRootService : RootService() {
             }
 
             MSG_READ_LIVE_SQLITE -> {
-                val state = DolbyRootOperations.readLiveSqliteState()
+                val liveDeviceIds = effectTransport.queryAllSelectedTuningDevices()
+                val state = DolbyRootOperations.readLiveSqliteState(liveDeviceIds)
                 Bundle().apply {
                     putBoolean(KEY_OK, true)
                     putInt(KEY_ACTIVE_PROFILE, state.profileId)
@@ -151,7 +157,27 @@ class DaxRootService : RootService() {
             MSG_COMMIT_SYSTEMLESS -> {
                 val targetXml = req.getString(KEY_XML_PATH, "")
                 val stagedFile = File(req.getString(KEY_STAGED_FILE, ""))
-                val (ok, msg) = DolbyRootOperations.commitSystemlessModule(targetXml, stagedFile)
+                val patchJson = req.getString(KEY_PATCH_JSON, "")
+                val (ok, msg) = DolbyRootOperations.commitSystemlessModule(targetXml, stagedFile, patchJson)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_QUARANTINE_CONFLICT -> {
+                val modId = req.getString(KEY_MOD_ID, "")
+                val srcPath = req.getString(KEY_MOD_SOURCE_PATH, "")
+                val targetXml = req.getString(KEY_XML_PATH, "")
+                val (ok, msg) = DolbyRootOperations.quarantineExternalDolbyXml(modId, srcPath, targetXml)
+                Bundle().apply {
+                    putBoolean(KEY_OK, ok)
+                    putString(KEY_MESSAGE, msg)
+                }
+            }
+
+            MSG_RESTORE_QUARANTINE -> {
+                val (ok, msg) = DolbyRootOperations.restoreQuarantinedXml()
                 Bundle().apply {
                     putBoolean(KEY_OK, ok)
                     putString(KEY_MESSAGE, msg)
@@ -247,10 +273,17 @@ class DaxRootService : RootService() {
         const val MSG_SET_BYPASS = 10
         const val MSG_SET_SYSTEM_PROFILE = 11
         const val MSG_READ_LIVE_SQLITE = 12
+        const val MSG_QUARANTINE_CONFLICT = 13
+        const val MSG_RESTORE_QUARANTINE = 14
 
         const val KEY_OPLUS_ALREADY_CALLED = "oplus_already_called"
         const val KEY_TUNING_PORTS = "tuning_ports"
         const val KEY_TUNING_NAMES = "tuning_names"
+        const val KEY_QUARANTINE_MOD_ID = "quarantine_mod_id"
+        const val KEY_QUARANTINE_ORIG_PATH = "quarantine_orig_path"
+        const val KEY_LIVE_MOUNTED_IPC_FILE = "live_mounted_ipc_file"
+        const val KEY_SAVED_PATCH_IPC_FILE = "saved_patch_ipc_file"
+        const val KEY_PATCH_JSON = "patch_json"
 
         const val KEY_OK = "ok"
         const val KEY_MESSAGE = "message"

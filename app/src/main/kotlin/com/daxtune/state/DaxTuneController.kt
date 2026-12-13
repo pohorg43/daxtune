@@ -1,6 +1,7 @@
 package com.daxtune.state
 
 import android.content.Context
+import android.media.AudioAttributes
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
@@ -17,6 +18,7 @@ import com.daxtune.core.model.ComplexEqEngine
 import com.daxtune.core.model.ComplexEqTuningState
 import com.daxtune.core.model.DapEffectPacketEncoder
 import com.daxtune.core.model.DaxDocument
+import com.daxtune.core.model.EqBand
 import com.daxtune.core.model.LosslessDax3XmlAdapter
 import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.core.model.RawParamEntry
@@ -51,6 +53,11 @@ enum class QuickToggleId {
             LEVELER
         )
     }
+}
+
+enum class PredictiveBackStyle {
+    COLOR_OS,
+    MATERIAL_3
 }
 
 class DaxTuneController(context: Context) {
@@ -99,6 +106,18 @@ class DaxTuneController(context: Context) {
     var syncSystemProfile by mutableStateOf(prefs.getBoolean("sync_system_profile", false))
         private set
 
+    var predictiveBackStyle by mutableStateOf(
+        runCatching { PredictiveBackStyle.valueOf(prefs.getString("predictive_back_style", PredictiveBackStyle.COLOR_OS.name)!!) }
+            .getOrDefault(PredictiveBackStyle.COLOR_OS)
+    )
+        private set
+
+    var predictiveBackScrim by mutableStateOf(prefs.getBoolean("predictive_back_scrim", true))
+        private set
+
+    var predictiveBackFullScreenSwipe by mutableStateOf(prefs.getBoolean("predictive_back_full_screen_swipe", true))
+        private set
+
     var quickToggleIds by mutableStateOf(loadQuickToggleIds())
         private set
 
@@ -115,6 +134,12 @@ class DaxTuneController(context: Context) {
     var activeXmlRaw by mutableStateOf<String?>(null)
         private set
     var oemStockXmlRaw by mutableStateOf<String?>(null)
+        private set
+    var liveMountedXmlRaw by mutableStateOf<String?>(null)
+        private set
+    var savedCommittedPatch by mutableStateOf<SemanticPatch?>(null)
+        private set
+    var isResolvingConflict by mutableStateOf(false)
         private set
     var useOemStockAsBase by mutableStateOf(false)
         private set
@@ -138,9 +163,23 @@ class DaxTuneController(context: Context) {
 
     val realActiveTuningName: String
         get() {
-            val fromDb = realActiveTuningsByPort[detectedAudioPort]
-            if (!fromDb.isNullOrBlank()) return fromDb
             val doc = workingDocument
+            val raw = realActiveTuningsByPort[detectedAudioPort]
+            if (!raw.isNullOrBlank()) {
+                if (doc != null) {
+                    if (doc.tunings.any { it.name == raw }) return raw
+                    doc.tunings.firstOrNull { t ->
+                        t.deviceRefs.any {
+                            it.endpointPort.equals(detectedAudioPort, ignoreCase = true) &&
+                                it.deviceId.equals(raw, ignoreCase = true)
+                        }
+                    }?.let { return it.name }
+                    doc.tunings.firstOrNull { t ->
+                        t.deviceRefs.any { it.deviceId.equals(raw, ignoreCase = true) }
+                    }?.let { return it.name }
+                }
+                return raw
+            }
             if (doc != null) {
                 val resolved = resolveTuningForPortAndProfile(doc, detectedAudioPort, selectedProfileId)
                 if (resolved != null) return resolved
@@ -225,6 +264,21 @@ class DaxTuneController(context: Context) {
     fun updateSyncSystemProfile(enabled: Boolean) {
         syncSystemProfile = enabled
         prefs.edit().putBoolean("sync_system_profile", enabled).apply()
+    }
+
+    fun updatePredictiveBackStyle(style: PredictiveBackStyle) {
+        predictiveBackStyle = style
+        prefs.edit().putString("predictive_back_style", style.name).apply()
+    }
+
+    fun updatePredictiveBackScrim(enabled: Boolean) {
+        predictiveBackScrim = enabled
+        prefs.edit().putBoolean("predictive_back_scrim", enabled).apply()
+    }
+
+    fun updatePredictiveBackFullScreenSwipe(enabled: Boolean) {
+        predictiveBackFullScreenSwipe = enabled
+        prefs.edit().putBoolean("predictive_back_full_screen_swipe", enabled).apply()
     }
 
     private fun loadQuickToggleIds(): List<QuickToggleId> {
@@ -325,8 +379,27 @@ class DaxTuneController(context: Context) {
         audioManager.registerAudioDeviceCallback(deviceCallback, Handler(Looper.getMainLooper()))
     }
 
+    fun onAppResumed() {
+        detectActiveAudioRoute(autoSelect = autoFollowRoute && !userManuallySelectedRoute)
+    }
+
     fun detectActiveAudioRoute(autoSelect: Boolean) {
-        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val activeMediaOutputs: List<AudioDeviceInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching {
+                val attrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+                audioManager.getAudioDevicesForAttributes(attrs)
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val outputs = if (activeMediaOutputs.isNotEmpty()) {
+            activeMediaOutputs
+        } else {
+            audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).toList()
+        }
         var routeLabel = "Speaker"
         var endpoint = "speaker"
         var mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER
@@ -340,6 +413,11 @@ class DaxTuneController(context: Context) {
         }
         val hasWired = outputs.any {
             it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES || it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+        }
+        val hasHdmi = outputs.any {
+            it.type == AudioDeviceInfo.TYPE_HDMI ||
+                it.type == AudioDeviceInfo.TYPE_HDMI_ARC ||
+                (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && it.type == AudioDeviceInfo.TYPE_HDMI_EARC)
         }
 
         when {
@@ -366,6 +444,12 @@ class DaxTuneController(context: Context) {
                 endpoint = "headphone"
                 mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_WIRED_HEADPHONE
                 preferredPort = "headphone"
+            }
+            hasHdmi -> {
+                routeLabel = "HDMI"
+                endpoint = "speaker"
+                mask = DapEffectPacketEncoder.AUDIO_DEVICE_OUT_SPEAKER
+                preferredPort = "hdmi"
             }
         }
 
@@ -437,8 +521,14 @@ class DaxTuneController(context: Context) {
         }
 
         val dbTuning = realActiveTuningsByPort[port]
-        if (!dbTuning.isNullOrBlank() && doc.tunings.any { it.name == dbTuning }) {
-            return dbTuning
+        if (!dbTuning.isNullOrBlank()) {
+            if (doc.tunings.any { it.name == dbTuning }) return dbTuning
+            doc.tunings.firstOrNull { t ->
+                t.deviceRefs.any {
+                    it.endpointPort.equals(port, ignoreCase = true) &&
+                        it.deviceId.equals(dbTuning, ignoreCase = true)
+                }
+            }?.let { return it.name }
         }
 
         // 2. Match canonical default_<port> device_id in XML (e.g. default_bluetooth -> headphone_default_bluetooth,
@@ -488,6 +578,11 @@ class DaxTuneController(context: Context) {
                     }.onSuccess { layers ->
                         activeXmlRaw = layers.activeXml
                         oemStockXmlRaw = layers.oemStockXml
+                        liveMountedXmlRaw = layers.liveMountedXml
+                        savedCommittedPatch = layers.savedPatchJson
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { runCatching { SemanticPatch.fromJson(it) }.getOrNull() }
+                            ?.takeIf { it.entries.isNotEmpty() }
                         applySelectedBase(preserveEdits = false)
                         if (environment.activeProfileId >= 0) {
                             selectedProfileId = environment.activeProfileId
@@ -583,6 +678,7 @@ class DaxTuneController(context: Context) {
                         pushFullDocumentLive(latest)
                     }
                     refreshLiveDolbyState(syncSelectedTuning = false)
+                    mainHandler.postDelayed({ refreshLiveDolbyState(syncSelectedTuning = false) }, 220L)
                 }
                 profileLiveSyncRunnable = settle
                 mainHandler.postDelayed(settle, 70L)
@@ -614,7 +710,7 @@ class DaxTuneController(context: Context) {
         val clamped = spec?.clampForTier(rawGain, expertModeUnlocked) ?: rawGain
         val updatedGeqs = doc.geqPresets.map { g ->
             if (g.id != presetId) g else g.copy(
-                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) b.copy(gainRaw = clamped) else b }
+                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) EqBand(b.frequencyHz, clamped) else b }
             )
         }
         workingDocument = doc.copy(geqPresets = updatedGeqs)
@@ -981,6 +1077,39 @@ class DaxTuneController(context: Context) {
         }
     }
 
+    fun updateAllBassMbdrcBands(tuningName: String, bands: List<BassMbdrcBand>) {
+        val doc = workingDocument ?: return
+        val tuning = doc.tunings.firstOrNull { it.name == tuningName } ?: return
+        val current = tuning.getBassMbdrcBands()
+        val fallback = bands.lastOrNull() ?: current.lastOrNull() ?: return
+        val normalized = List(BassMbdrcBand.BAND_COUNT) { i ->
+            bands.getOrNull(i) ?: current.getOrNull(i) ?: fallback
+        }
+        val csv = BassMbdrcBand.serializeAll(normalized)
+        val updatedTunings = doc.tunings.map { t ->
+            if (t.name != tuningName) t else {
+                val map = t.params.toMutableMap()
+                map["bass-mbdrc-tuning"] = RawParamEntry("bass-mbdrc-tuning", csv, mapOf("value" to csv))
+                t.copy(params = map)
+            }
+        }
+        workingDocument = doc.copy(tunings = updatedTunings)
+        scheduleAutoPersist()
+
+        if (livePreviewEnabled) {
+            val devices = DapEffectPacketEncoder.endpointOnlyDevices(tuning.endpointType)
+            val cmds = devices.map { dev -> DapEffectPacketEncoder.encodeBassMbdrcTuning(dev, normalized) }
+            sendLive(DapEffectPacketEncoder.encodePacket(cmds))
+        }
+    }
+
+    fun resetBassMbdrcBands(tuningName: String) {
+        val baseTuning = baseDocument?.tunings?.firstOrNull { it.name == tuningName } ?: return
+        val baseBands = baseTuning.getBassMbdrcBands()
+        if (baseBands.isEmpty()) return
+        updateAllBassMbdrcBands(tuningName, baseBands)
+    }
+
     fun updateSibilanceAmounts(tuningName: String, left: List<Int>, right: List<Int>) {
         val doc = workingDocument ?: return
         val clampedL = left.map { it.coerceIn(-560, 0) }
@@ -1065,7 +1194,7 @@ class DaxTuneController(context: Context) {
         val clamped = spec?.clampForTier(rawGain, expertModeUnlocked) ?: rawGain
         val updatedIeqs = doc.ieqPresets.map { g ->
             if (g.id != presetId) g else g.copy(
-                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) b.copy(gainRaw = clamped) else b }
+                bands = g.bands.mapIndexed { i, b -> if (i == bandIndex) EqBand(b.frequencyHz, clamped) else b }
             )
         }
         workingDocument = doc.copy(ieqPresets = updatedIeqs)
@@ -1473,13 +1602,17 @@ class DaxTuneController(context: Context) {
             return
         }
         val patch = currentDiff
+        val patchJson = if (patch.entries.isNotEmpty()) patch.toJson() else ""
         val patchedXml = xmlAdapter.applyPatchLossless(baseRaw, patch)
         autoPersistInFlight = true
         isAutoSaving = true
-        rootClient.commitSystemless(environment.activeXmlPath, patchedXml) { res ->
+        rootClient.commitSystemless(environment.activeXmlPath, patchedXml, patchJson) { res ->
             autoPersistInFlight = false
             isAutoSaving = false
             res.onSuccess {
+                if (patch.entries.isNotEmpty()) {
+                    savedCommittedPatch = patch
+                }
                 if (env?.daxTuneModuleInstalled != true) {
                     env = env?.copy(daxTuneModuleInstalled = true)
                 }
@@ -1492,6 +1625,74 @@ class DaxTuneController(context: Context) {
             if (autoPersistDirtyWhileInFlight) {
                 autoPersistDirtyWhileInFlight = false
                 runAutoPersistNow(firstInstallBanner = null)
+            }
+        }
+    }
+
+    fun rebaseSavedPatchOntoExternalMod(successMessage: String) {
+        val environment = env ?: return
+        val freshModXml = liveMountedXmlRaw ?: activeXmlRaw ?: return
+        val patch = savedCommittedPatch?.takeIf { it.entries.isNotEmpty() }
+            ?: currentDiff.takeIf { it.entries.isNotEmpty() }
+            ?: return
+        if (isResolvingConflict) return
+
+        val rebasedXml = xmlAdapter.applyPatchLossless(freshModXml, patch)
+        val parsedBase = runCatching { xmlAdapter.parse(freshModXml) }.getOrElse {
+            statusBanner = "XML parse error: ${it.message}"
+            return
+        }
+        val parsedRebased = runCatching { xmlAdapter.parse(rebasedXml) }.getOrElse {
+            statusBanner = "Rebase parse error: ${it.message}"
+            return
+        }
+
+        isResolvingConflict = true
+        useOemStockAsBase = false
+        activeXmlRaw = freshModXml
+        baseDocument = parsedBase
+        workingDocument = parsedRebased
+        if (livePreviewEnabled) {
+            pushFullDocumentLive(parsedRebased)
+        }
+        rootClient.commitSystemless(environment.activeXmlPath, rebasedXml, patch.toJson()) { res ->
+            isResolvingConflict = false
+            res.onSuccess {
+                savedCommittedPatch = patch
+                statusBanner = successMessage
+                refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Rebase error: ${err.message}"
+            }
+        }
+    }
+
+    fun quarantineConflictingModXml(successMessage: String) {
+        val environment = env ?: return
+        val mod = environment.externalMod
+        if (isResolvingConflict || mod.sourcePath.isBlank()) return
+        isResolvingConflict = true
+        rootClient.quarantineConflictingXml(mod.moduleId, mod.sourcePath, environment.activeXmlPath) { res ->
+            isResolvingConflict = false
+            res.onSuccess {
+                statusBanner = successMessage
+                refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Error: ${err.message}"
+            }
+        }
+    }
+
+    fun restoreQuarantinedModXml(successMessage: String) {
+        if (isResolvingConflict) return
+        isResolvingConflict = true
+        rootClient.restoreQuarantinedXml { res ->
+            isResolvingConflict = false
+            res.onSuccess {
+                statusBanner = successMessage
+                refreshAll()
+            }.onFailure { err ->
+                statusBanner = "Error: ${err.message}"
             }
         }
     }

@@ -152,6 +152,43 @@ class DapAudioEffectTransport {
     }
 
     @Synchronized
+    fun queryAllSelectedTuningDevices(): Map<String, String> {
+        var fx: AudioEffect? = null
+        val result = linkedMapOf<String, String>()
+        return try {
+            fx = ctor.newInstance(
+                EFFECT_TYPE_DAP,
+                EFFECT_UUID_DAP,
+                0,
+                GLOBAL_SESSION_ID
+            )
+            for ((portId, portName) in KNOWN_PORTS) {
+                val paramId = (portId shl 16) or EFFECT_PARAM_SET_SELECTED_TUNING
+                val key = DapEffectPacketEncoder.int32ToLeBytes(paramId)
+                val out = ByteArray(128)
+                val rc = runCatching { (getParamMethod.invoke(fx, key, out) as? Int) ?: -1 }.getOrDefault(-1)
+                if (rc > 0) {
+                    val limit = rc.coerceAtMost(out.size)
+                    var end = 0
+                    while (end < limit && out[end] != 0.toByte()) end++
+                    val raw = String(out, 0, end, Charsets.UTF_8)
+                        .filter { it.code in 0x20..0x7E }
+                        .trim()
+                    val token = raw.split(Regex("\\s+")).firstOrNull().orEmpty()
+                    if (token.isNotBlank()) {
+                        result[portName] = token
+                    }
+                }
+            }
+            result
+        } catch (_: Throwable) {
+            result
+        } finally {
+            runCatching { fx?.release() }
+        }
+    }
+
+    @Synchronized
     fun queryDapCoreVersion(): String {
         var fx: AudioEffect? = null
         return try {
@@ -199,5 +236,14 @@ class DapAudioEffectTransport {
         const val EFFECT_PARAM_SET_BYPASS: Int = 0x12
 
         const val DAP_OPCODE_SET_PROFILE: Int = 0x0A000000
+
+        val KNOWN_PORTS: List<Pair<Int, String>> = listOf(
+            0 to "internal_speaker",
+            1 to "hdmi",
+            2 to "miracast",
+            3 to "headphone",
+            4 to "bluetooth",
+            5 to "usb"
+        )
     }
 }

@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -33,7 +32,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,13 +57,15 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.DaxProfile
 import com.daxtune.core.model.DaxTuning
+import com.daxtune.ui.theme.DaxDimens
+import com.daxtune.ui.theme.DaxShapeTokens
+import com.daxtune.ui.theme.DaxTextStyles
 
 /**
  * Dynamically loads native OEM Dolby profile tile artwork from `com.android.settings`
@@ -121,15 +122,18 @@ fun localizedProfileName(rawName: String): String {
     }
 }
 
-private fun formatTuningDisplayName(tuning: DaxTuning): String {
-    val clean = tuning.name
+private fun formatTuningDisplayName(tuning: DaxTuning): String =
+    formatRawTuningName(tuning.name)
+
+private fun formatRawTuningName(rawName: String): String {
+    val clean = rawName
         .replace("_", " ")
         .split(" ")
         .filter { it.isNotBlank() }
         .joinToString(" ") { word ->
             word.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
         }
-    return clean
+    return clean.ifBlank { rawName }
 }
 
 fun filterVisibleDolbyProfiles(
@@ -153,37 +157,30 @@ fun DolbyProfileTilesGrid(
     selectedProfileId: Int,
     showUnusedProfiles: Boolean = false,
     onSelectProfile: (DaxProfile) -> Unit,
+    dolbyEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val haptics = rememberDaxHaptics()
     val visibleProfiles = remember(profiles, selectedProfileId, showUnusedProfiles) {
         filterVisibleDolbyProfiles(profiles, selectedProfileId, showUnusedProfiles)
     }
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        visibleProfiles.chunked(2).forEach { rowProfiles ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowProfiles.forEach { profile ->
-                    DolbyProfileTileCard(
-                        profile = profile,
-                        selected = profile.id == selectedProfileId,
-                        onClick = {
-                            haptics.click()
-                            onSelectProfile(profile)
-                        },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                if (rowProfiles.size == 1) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
+    DaxAdaptiveTileGrid(
+        items = visibleProfiles,
+        key = { profile -> profile.id },
+        modifier = modifier,
+        minColumns = 2,
+        maxColumns = 4
+    ) { profile ->
+        DolbyProfileTileCard(
+            profile = profile,
+            selected = profile.id == selectedProfileId,
+            dolbyEnabled = dolbyEnabled,
+            onClick = {
+                haptics.click()
+                onSelectProfile(profile)
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
     }
 }
 
@@ -199,29 +196,33 @@ fun DolbyRouteAndProfileSelector(
     detectedRouteLabel: String,
     selectedProfileId: Int,
     selectedTuningName: String,
+    systemActiveTuningName: String = "",
     profiles: List<DaxProfile>,
     matchingTunings: List<DaxTuning>,
     showUnusedProfiles: Boolean = false,
     defaultProfilesExpanded: Boolean = false,
     onSelectEndpoint: (String) -> Unit,
     onSelectProfile: (DaxProfile) -> Unit,
-    onSelectTuning: (String) -> Unit
+    onSelectTuning: (String) -> Unit,
+    onRefreshLiveState: () -> Unit = {}
 ) {
     val haptics = rememberDaxHaptics()
-    var showProfileTiles by remember { mutableStateOf(defaultProfilesExpanded) }
-    var showTuningSheet by remember { mutableStateOf(false) }
+    var showProfileTiles by rememberSaveable { mutableStateOf(defaultProfilesExpanded) }
+    var showTuningSheet by rememberSaveable { mutableStateOf(false) }
 
     val visibleProfiles = remember(profiles, selectedProfileId, showUnusedProfiles) {
         filterVisibleDolbyProfiles(profiles, selectedProfileId, showUnusedProfiles)
     }
     val activeProfile = visibleProfiles.firstOrNull { it.id == selectedProfileId } ?: visibleProfiles.firstOrNull()
-    val activeTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
+    val selectedTuning = matchingTunings.firstOrNull { it.name == selectedTuningName } ?: matchingTunings.firstOrNull()
+    val selectedMatchesSystem = systemActiveTuningName.isNotBlank() &&
+        (selectedTuning?.name ?: selectedTuningName) == systemActiveTuningName
 
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(DaxDimens.gridGap)) {
         // Compact 2-Row Route & Tuning Card (matching clean settings-style layout)
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
+            shape = DaxShapeTokens.card,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         ) {
@@ -267,20 +268,43 @@ fun DolbyRouteAndProfileSelector(
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(enabled = matchingTunings.size > 1) {
                                 haptics.click()
+                                onRefreshLiveState()
                                 showTuningSheet = true
                             }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(
+                            modifier = Modifier.weight(1f).padding(end = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = stringResource(R.string.tuner_selected_tuning),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                if (selectedMatchesSystem) {
+                                    Surface(
+                                        shape = DaxShapeTokens.pill,
+                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    ) {
+                                        Text(
+                                            text = stringResource(R.string.tuning_badge_active),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
                             Text(
-                                text = stringResource(R.string.tuner_active_tuning),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = activeTuning?.let(::formatTuningDisplayName) ?: selectedTuningName,
+                                text = selectedTuning?.let(::formatTuningDisplayName) ?: selectedTuningName,
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
@@ -369,16 +393,17 @@ fun DolbyRouteAndProfileSelector(
         }
     }
 
-    // Modal Bottom Sheet with native M3 Predictive Back scaling & accented "Active" badge
+    // Modal Bottom Sheet with bottom-following predictive back & accented "Active" badge
     if (showTuningSheet) {
         val sheetState = rememberBottomSheetState(
             SheetValue.Hidden,
             setOf(SheetValue.Hidden, SheetValue.Expanded)
         )
-        ModalBottomSheet(
+        val sheetDismiss = rememberDaxSheetDismiss(sheetState)
+        DaxPredictiveModalSheet(
             onDismissRequest = { showTuningSheet = false },
             sheetState = sheetState,
-            shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+            shape = DaxShapeTokens.sheet
         ) {
             Column(
                 modifier = Modifier
@@ -396,13 +421,16 @@ fun DolbyRouteAndProfileSelector(
                 )
                 matchingTunings.forEach { tuning ->
                     val isSelected = tuning.name == selectedTuningName
+                    val isSystemActive = systemActiveTuningName.isNotBlank() && tuning.name == systemActiveTuningName
                     Surface(
                         onClick = {
                             haptics.click()
-                            onSelectTuning(tuning.name)
-                            showTuningSheet = false
+                            sheetDismiss.dismiss {
+                                onSelectTuning(tuning.name)
+                                showTuningSheet = false
+                            }
                         },
-                        shape = RoundedCornerShape(20.dp),
+                        shape = MaterialTheme.shapes.largeIncreased,
                         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer
                         else MaterialTheme.colorScheme.surfaceContainerLow,
                         border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
@@ -427,15 +455,14 @@ fun DolbyRouteAndProfileSelector(
                                 val ports = tuning.deviceRefs.map { it.endpointPort }.distinct().joinToString(", ")
                                 Text(
                                     text = if (ports.isNotBlank()) "${tuning.name}  •  $ports" else tuning.name,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontFamily = FontFamily.Monospace,
+                                    style = DaxTextStyles.monoLabelSmall,
                                     color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
                                     else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                            if (isSelected) {
+                            if (isSystemActive) {
                                 Surface(
-                                    shape = RoundedCornerShape(50),
+                                    shape = DaxShapeTokens.pill,
                                     color = MaterialTheme.colorScheme.primary
                                 ) {
                                     Text(
@@ -460,11 +487,22 @@ private fun DolbyProfileTileCard(
     profile: DaxProfile,
     selected: Boolean,
     onClick: () -> Unit,
+    dolbyEnabled: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val nativeBitmap = remember(profile.name) { loadNativeDolbyTileBitmap(context, profile.name) }
     val displayTitle = localizedProfileName(profile.name)
+    val selectionBorderColor = if (dolbyEnabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerHigh
+    }
+    val selectionBadgeColor = if (dolbyEnabled) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer
+    }
 
     val key = profile.name.lowercase()
     val fallbackGradient = when {
@@ -477,9 +515,9 @@ private fun DolbyProfileTileCard(
 
     Card(
         onClick = onClick,
-        modifier = modifier.height(92.dp),
-        shape = RoundedCornerShape(22.dp),
-        border = if (selected) BorderStroke(2.5.dp, MaterialTheme.colorScheme.primary)
+        modifier = modifier.height(DaxDimens.profileTileHeight),
+        shape = DaxShapeTokens.tile,
+        border = if (selected) BorderStroke(2.5.dp, selectionBorderColor)
         else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -540,7 +578,7 @@ private fun DolbyProfileTileCard(
                 if (selected) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = MaterialTheme.colorScheme.primary
+                        color = selectionBadgeColor
                     ) {
                         Box(modifier = Modifier.size(10.dp))
                     }

@@ -6,6 +6,10 @@
 -repackageclasses ''
 -allowaccessmodification
 
+# Drop source-file names from DEX and remove Kotlin null-check metadata
+-renamesourcefileattribute ""
+-processkotlinnullchecks remove
+
 # Strip debug/info logs and Kotlin parameter null-check string metadata in release
 -assumenosideeffects class android.util.Log {
     public static boolean isLoggable(java.lang.String, int);

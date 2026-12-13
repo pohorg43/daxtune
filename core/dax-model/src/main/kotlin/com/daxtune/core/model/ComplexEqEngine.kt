@@ -106,7 +106,9 @@ object ComplexEqEngine {
     const val MIN_FREQ_HZ = 20f
     const val MAX_FREQ_HZ = 20000f
     const val MIN_GAIN_DB = -24f
-    const val MAX_GAIN_DB = 18f
+    const val MAX_GAIN_DB = 24f
+    const val MIN_PREAMP_DB = -24f
+    const val MAX_PREAMP_DB = 12f
     const val MIN_Q = 0.30f
     const val MAX_Q = 12.0f
     const val MIN_DELAY_MS = -2.0f
@@ -378,7 +380,9 @@ object ComplexEqEngine {
     ): ChannelCompileResult {
         val reArr = DoubleArray(BIN_COUNT) { 1.0 }
         val imArr = DoubleArray(BIN_COUNT) { 0.0 }
-        val preampLin = 10.0.pow(state.preampDb.toDouble().coerceIn(-24.0, 18.0) / 20.0)
+        val preampLin = 10.0.pow(
+            state.preampDb.toDouble().coerceIn(MIN_PREAMP_DB.toDouble(), MAX_PREAMP_DB.toDouble()) / 20.0
+        )
 
         when (state.mode) {
             ComplexEqEditMode.PARAMETRIC -> {
@@ -500,7 +504,7 @@ object ComplexEqEngine {
             compiled.rightDb.maxOrNull() ?: 0f
         )
         return if (peak > 0.1f) {
-            (-(peak * 10f).roundToInt() / 10f).coerceIn(-18f, 0f)
+            (-(peak * 10f).roundToInt() / 10f).coerceIn(MIN_PREAMP_DB, 0f)
         } else {
             0f
         }
@@ -539,7 +543,7 @@ object ComplexEqEngine {
             if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
             val pm = preampRegex.find(line)
             if (pm != null) {
-                preamp = pm.groupValues[1].replace(',', '.').toFloatOrNull()?.coerceIn(-18f, 12f)
+                preamp = pm.groupValues[1].replace(',', '.').toFloatOrNull()?.coerceIn(MIN_PREAMP_DB, MAX_PREAMP_DB)
                 continue
             }
             val fm = filterRegex.find(line)
@@ -632,7 +636,7 @@ object ComplexEqEngine {
         val mode = runCatching { ComplexEqEditMode.valueOf(hdr[1]) }.getOrDefault(ComplexEqEditMode.PARAMETRIC)
         val phase = runCatching { ComplexEqPhaseMode.valueOf(hdr[2]) }.getOrDefault(ComplexEqPhaseMode.LINEAR)
         val base = runCatching { ComplexEqBaseMode.valueOf(hdr[3]) }.getOrDefault(ComplexEqBaseMode.FLAT)
-        val preamp = hdr[4].toFloatOrNull()?.coerceIn(-18f, 12f) ?: 0f
+        val preamp = hdr[4].toFloatOrNull()?.coerceIn(MIN_PREAMP_DB, MAX_PREAMP_DB) ?: 0f
         val delay = hdr[5].toFloatOrNull()?.coerceIn(MIN_DELAY_MS, MAX_DELAY_MS) ?: 0f
         val linked = hdr[6] != "0"
 

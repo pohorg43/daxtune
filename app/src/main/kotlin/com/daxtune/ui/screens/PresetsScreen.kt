@@ -16,7 +16,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -27,7 +32,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -38,6 +42,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -53,7 +58,9 @@ import com.daxtune.core.model.SemanticPatch
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.components.ExpressiveActionButtonGroup
 import com.daxtune.ui.components.ExpressiveActionItem
+import com.daxtune.ui.components.DaxPredictiveModalSheet
 import com.daxtune.ui.components.ExpressiveButtonStyle
+import com.daxtune.ui.components.rememberDaxSheetDismiss
 
 @Composable
 fun PresetsScreen(controller: DaxTuneController) {
@@ -62,10 +69,10 @@ fun PresetsScreen(controller: DaxTuneController) {
     val currentDevice = controller.currentDeviceLabel
     val currentDax = controller.env?.daxVersion.orEmpty()
 
-    var showSaveDialog by remember { mutableStateOf(false) }
-    var showImportDialog by remember { mutableStateOf(false) }
-    var presetNameInput by remember { mutableStateOf("") }
-    var importJsonInput by remember { mutableStateOf("") }
+    var showSaveDialog by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    val presetNameState = rememberTextFieldState(initialText = "")
+    val importJsonState = rememberTextFieldState(initialText = "")
 
     var exportCandidate by remember { mutableStateOf<SemanticPatch?>(null) }
     var importPreview by remember { mutableStateOf<SemanticPatch?>(null) }
@@ -117,27 +124,25 @@ fun PresetsScreen(controller: DaxTuneController) {
     if (showSaveDialog) {
         AlertDialog(
             onDismissRequest = { showSaveDialog = false },
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             title = { Text(stringResource(R.string.preset_save_title), fontWeight = FontWeight.Bold) },
             text = {
-                @Suppress("DEPRECATION")
                 OutlinedTextField(
-                    value = presetNameInput,
-                    onValueChange = { presetNameInput = it },
+                    state = presetNameState,
                     label = { Text(stringResource(R.string.preset_name_hint)) },
                     shape = RoundedCornerShape(16.dp),
-                    singleLine = true,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     modifier = Modifier.fillMaxWidth()
                 )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        controller.saveCurrentAsPreset(presetNameInput)
-                        presetNameInput = ""
+                        controller.saveCurrentAsPreset(presetNameState.text.toString())
+                        presetNameState.setTextAndPlaceCursorAtEnd("")
                         showSaveDialog = false
                     },
-                    shape = RoundedCornerShape(50)
+                    shape = CircleShape
                 ) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
@@ -148,16 +153,15 @@ fun PresetsScreen(controller: DaxTuneController) {
 
     if (showImportDialog) {
         PresetImportSheet(
-            jsonInput = importJsonInput,
-            onJsonChange = { importJsonInput = it },
+            textState = importJsonState,
             onDismiss = { showImportDialog = false },
             onPickFile = {
                 showImportDialog = false
                 openFileLauncher.launch(arrayOf("application/json", "text/*", "*/*"))
             },
             onConfirmJson = {
-                val parsed = controller.parsePresetJson(importJsonInput)
-                importJsonInput = ""
+                val parsed = controller.parsePresetJson(importJsonState.text.toString())
+                importJsonState.setTextAndPlaceCursorAtEnd("")
                 showImportDialog = false
                 if (parsed != null) {
                     importPreview = parsed
@@ -358,17 +362,18 @@ fun PresetsScreen(controller: DaxTuneController) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun PresetImportSheet(
-    jsonInput: String,
-    onJsonChange: (String) -> Unit,
+    textState: TextFieldState,
     onDismiss: () -> Unit,
     onPickFile: () -> Unit,
     onConfirmJson: () -> Unit
 ) {
+    val jsonInput = textState.text.toString()
     val sheetState = rememberBottomSheetState(
         SheetValue.Hidden,
         setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    ModalBottomSheet(
+    val dismissController = rememberDaxSheetDismiss(sheetState)
+    DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -386,23 +391,21 @@ private fun PresetImportSheet(
                 fontWeight = FontWeight.Bold
             )
             FilledTonalButton(
-                onClick = onPickFile,
+                onClick = { dismissController.dismiss(onPickFile) },
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
                 Text(stringResource(R.string.preset_import_from_file), fontWeight = FontWeight.SemiBold)
             }
-            @Suppress("DEPRECATION")
             OutlinedTextField(
-                value = jsonInput,
-                onValueChange = onJsonChange,
+                state = textState,
                 label = { Text(stringResource(R.string.preset_paste_json_hint)) },
                 shape = RoundedCornerShape(20.dp),
-                maxLines = 6,
+                lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = 6),
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = onConfirmJson,
+                onClick = { dismissController.dismiss(onConfirmJson) },
                 enabled = jsonInput.isNotBlank(),
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -427,7 +430,8 @@ private fun PresetExportSheet(
         SheetValue.Hidden,
         setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    ModalBottomSheet(
+    val dismissController = rememberDaxSheetDismiss(sheetState)
+    DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -466,12 +470,12 @@ private fun PresetExportSheet(
                     ExpressiveActionItem(
                         label = stringResource(R.string.action_copy_json),
                         style = ExpressiveButtonStyle.TONAL,
-                        onClick = onCopyJson
+                        onClick = { dismissController.dismiss(onCopyJson) }
                     ),
                     ExpressiveActionItem(
                         label = stringResource(R.string.preset_save_file),
                         style = ExpressiveButtonStyle.FILLED,
-                        onClick = onSaveFile
+                        onClick = { dismissController.dismiss(onSaveFile) }
                     )
                 ),
                 height = 48.dp,
@@ -495,7 +499,8 @@ private fun PresetImportCompatSheet(
         SheetValue.Hidden,
         setOf(SheetValue.Hidden, SheetValue.Expanded)
     )
-    ModalBottomSheet(
+    val dismissController = rememberDaxSheetDismiss(sheetState)
+    DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
@@ -525,13 +530,13 @@ private fun PresetImportCompatSheet(
                     ExpressiveActionItem(
                         label = stringResource(R.string.action_cancel),
                         style = ExpressiveButtonStyle.OUTLINED,
-                        onClick = onDismiss
+                        onClick = { dismissController.dismiss(onDismiss) }
                     ),
                     ExpressiveActionItem(
                         label = stringResource(R.string.action_apply),
                         style = ExpressiveButtonStyle.FILLED,
                         enabled = compatible,
-                        onClick = onConfirmImport
+                        onClick = { dismissController.dismiss(onConfirmImport) }
                     )
                 ),
                 height = 48.dp,

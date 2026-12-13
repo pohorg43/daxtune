@@ -1,61 +1,99 @@
 package com.daxtune.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ToggleButton
+import androidx.compose.material3.ToggleButtonDefaults
+import androidx.compose.material3.ToggleButtonSize
+import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.key
+import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
+import com.daxtune.core.model.BassMbdrcBand
+import com.daxtune.core.model.DaxDocument
 import com.daxtune.core.model.DaxScale
 import com.daxtune.core.model.ParamUnit
 import com.daxtune.core.model.ParameterRegistry
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.CurvePoint
+import com.daxtune.ui.charts.VolumeLevelerCanvas
 import com.daxtune.ui.charts.DspCurveCanvas
 import com.daxtune.ui.charts.EqualizerCardHeader
+import com.daxtune.ui.charts.MbdrcEditorCanvas
 import com.daxtune.ui.components.DolbyRouteAndProfileSelector
+import com.daxtune.ui.components.DaxSectionCard
+import com.daxtune.ui.components.DaxSliderRow
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
-import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
+import com.daxtune.ui.theme.DaxDimens
+import com.daxtune.ui.theme.DaxShapeTokens
 import kotlin.math.roundToInt
 
-private enum class TunerSection { EQ, PEQ, IEQ, OPTIMIZER, BASS, DYNAMICS, REGULATOR, PROPS }
+private enum class TunerSection { EQ, PEQ, IEQ, OPTIMIZER, BASS, STAGE, DYNAMICS, REGULATOR, PROPS }
+
+private val TunerSectionSaver = listSaver<TunerSection, String>(
+    save = { listOf(it.name) },
+    restore = { saved ->
+        val name = saved.firstOrNull()
+        TunerSection.entries.firstOrNull { it.name == name } ?: TunerSection.EQ
+    }
+)
+
+/** Content width at/above which the side-panel + main-pane split is shown. */
+private val TunerWideMinWidth = 1000.dp
+
+/** Width of the independently scrolling category/route panel in the wide split. */
+private val TunerPanelWidth = 312.dp
 
 @Composable
 fun TunerScreen(controller: DaxTuneController) {
@@ -73,70 +111,308 @@ fun TunerScreen(controller: DaxTuneController) {
         return
     }
 
-    val haptics = rememberDaxHaptics()
-    var section by remember { mutableStateOf(TunerSection.EQ) }
-    var geqLocked by remember { mutableStateOf(false) }
-    var ieqLocked by remember { mutableStateOf(false) }
-    var optimizerLocked by remember { mutableStateOf(false) }
-    var linkOptimizerChannels by remember { mutableStateOf(false) }
-    var editRightChannel by remember { mutableStateOf(false) }
-    var selectedMbdrcBand by remember { mutableIntStateOf(0) }
+    // All local UI state is saveable so it survives tab switches (the root
+    // SaveableStateHolder in MainActivity), recreation, and section switches.
+    // Enums are persisted by name via [TunerSectionSaver]; no DSP model objects
+    // are saved (they live in the controller), only these plain flags/indices.
+    var section by rememberSaveable(stateSaver = TunerSectionSaver) { mutableStateOf(TunerSection.EQ) }
+    var geqLocked by rememberSaveable { mutableStateOf(false) }
+    var ieqLocked by rememberSaveable { mutableStateOf(false) }
+    var optimizerLocked by rememberSaveable { mutableStateOf(false) }
+    var linkOptimizerChannels by rememberSaveable { mutableStateOf(false) }
+    var editRightChannel by rememberSaveable { mutableStateOf(false) }
+    var selectedMbdrcBand by rememberSaveable { mutableStateOf(0) }
+    var mbdrcLocked by rememberSaveable { mutableStateOf(false) }
 
+    // REGULATOR only exists when expert mode is unlocked. If expert mode is
+    // turned off while REGULATOR is selected, fall back to EQ for display but
+    // keep the saved [section] untouched so re-enabling expert mode restores it.
+    val active = if (section == TunerSection.REGULATOR && !controller.expertModeUnlocked) {
+        TunerSection.EQ
+    } else {
+        section
+    }
+
+    // Per-section saveable holder: each editor branch keeps its own subtree
+    // state (scroll positions, collapsible cards, curves) while switching
+    // sections, including sections we are not currently showing.
+    val sectionStateHolder = rememberSaveableStateHolder()
+
+    // Documents and the active section are passed as movable parameters (not
+    // captured) because edits replace them with immutable copies on every
+    // recomposition. Lock/channel/MBDRC flag VALUES are NOT parameters (the
+    // movable factories cap at 4 params): they are read through the
+    // rememberUpdatedState snapshots below, while setters/holders/controller
+    // are stable instances. The movable lambdas are `remember`ed for stable
+    // identity, so they can never observe stale state after moving branches.
+    // One hoisted scroll state per section, each in a stable keyed scope.
+    // rememberScrollState() saves its own state, and the root holder in
+    // MainActivity retains all eight across tab switches; the keyed scopes
+    // keep each section's position across section switches and across the
+    // compact/wide layout moves. No banking/restoring effects, no races.
+    // The panel gets its own independent state for the wide split.
+    val panelScrollState = rememberScrollState()
+    val mainScrollStates = TunerSection.entries.associateWith { sectionKey ->
+        key(sectionKey.name) { rememberScrollState() }
+    }
+    val mainScrollState = mainScrollStates.getValue(active)
+
+    // Flag values are read through updated-state snapshots so a remembered
+    // movable lambda always observes the latest lock/channel/MBDRC values.
+    // documents/active arrive as movable parameters; controllers and the
+    // holders/setter lambdas below are stable instances.
+    val latestGeqLocked by rememberUpdatedState(geqLocked)
+    val latestIeqLocked by rememberUpdatedState(ieqLocked)
+    val latestOptimizerLocked by rememberUpdatedState(optimizerLocked)
+    val latestLinkOptimizerChannels by rememberUpdatedState(linkOptimizerChannels)
+    val latestEditRightChannel by rememberUpdatedState(editRightChannel)
+    val latestSelectedMbdrcBand by rememberUpdatedState(selectedMbdrcBand)
+    val latestMbdrcLocked by rememberUpdatedState(mbdrcLocked)
+
+    // Moved as-is between compact (top of the column) and wide (side panel)
+    // layouts so the selector keeps its internal state (expanded profile
+    // tiles, tuning sheet).
+    val panelContent = remember {
+        movableContentOf<DaxTuneController, DaxDocument, TunerSection, Boolean> { controllerNow, workDocNow, activeNow, isWide ->
+            TunerPanel(
+                controller = controllerNow,
+                workDoc = workDocNow,
+                active = activeNow,
+                isWidePanel = isWide,
+                panelScrollState = panelScrollState,
+                onSelectSection = { section = it }
+            )
+        }
+    }
+
+    // The selected section editor. Moved as-is between the compact single
+    // column and the wide main pane so switching layout branch keeps local
+    // state (locks/collapsibles are hoisted above; per-section state lives in
+    // [sectionStateHolder], keyed by the active section).
+    val editorContent = remember {
+        movableContentOf<DaxTuneController, DaxDocument, DaxDocument, TunerSection> { controllerNow, workDocNow, baseDocNow, activeNow ->
+            sectionStateHolder.SaveableStateProvider(activeNow.name) {
+                TunerSectionEditor(
+                    controller = controllerNow,
+                    workDoc = workDocNow,
+                    baseDoc = baseDocNow,
+                    active = activeNow,
+                    geqLocked = latestGeqLocked,
+                    onGeqLockedChange = { geqLocked = it },
+                    ieqLocked = latestIeqLocked,
+                    onIeqLockedChange = { ieqLocked = it },
+                    optimizerLocked = latestOptimizerLocked,
+                    onOptimizerLockedChange = { optimizerLocked = it },
+                    linkOptimizerChannels = latestLinkOptimizerChannels,
+                    onLinkOptimizerChannelsChange = { linkOptimizerChannels = it },
+                    editRightChannel = latestEditRightChannel,
+                    onEditRightChannelChange = { editRightChannel = it },
+                    selectedMbdrcBand = latestSelectedMbdrcBand,
+                    onSelectedMbdrcBandChange = { selectedMbdrcBand = it },
+                    mbdrcLocked = latestMbdrcLocked,
+                    onMbdrcLockedChange = { mbdrcLocked = it }
+                )
+            }
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        if (maxWidth >= TunerWideMinWidth) {
+            // True adaptive split: independently scrolling ~312dp panel holding
+            // category selection + route/profile selector, and the selected
+            // editor in its own scrolling main pane. The two panes never nest
+            // vertical scrolls (the editor content itself does not scroll).
+            Row(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .width(TunerPanelWidth)
+                        .fillMaxHeight()
+                ) {
+                    panelContent(controller, workDoc, active, true)
+                }
+                VerticalDivider()
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .verticalScroll(mainScrollState)
+                        .padding(horizontal = DaxDimens.screenHorizontal, vertical = DaxDimens.tunerScreenVertical),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    editorContent(controller, workDoc, baseDoc, active)
+                    Spacer(Modifier.height(12.dp))
+                }
+            }
+        } else {
+            // Compact (unchanged behaviour): horizontal category row, route
+            // selector and the selected editor in a single scrolling column.
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(mainScrollState)
+                    .padding(horizontal = DaxDimens.screenHorizontal, vertical = DaxDimens.tunerScreenVertical),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                panelContent(controller, workDoc, active, false)
+                editorContent(controller, workDoc, baseDoc, active)
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Category selection plus the route/profile selector.
+ *
+ * In the wide split this is the side panel: a vertical chip list inside its
+ * own independently scrolling column. In compact width it is the existing
+ * horizontal chip row plus selector, with no own scroll (the enclosing
+ * column scrolls) — behaviour unchanged from before the adaptive split.
+ */
+@Composable
+private fun TunerPanel(
+    controller: DaxTuneController,
+    workDoc: DaxDocument,
+    active: TunerSection,
+    isWidePanel: Boolean,
+    panelScrollState: ScrollState,
+    onSelectSection: (TunerSection) -> Unit
+) {
+    val haptics = rememberDaxHaptics()
+    val chipScrollState = rememberScrollState()
+    val routeSelectorStateHolder = rememberSaveableStateHolder()
+    val chipShapes = ToggleButtonDefaults.shapesFor(ToggleButtonSize.Small)
+    val onSelect = { picked: TunerSection ->
+        haptics.click()
+        onSelectSection(picked)
+    }
+
+    @Composable
+    fun TunerChip(target: TunerSection, @StringRes labelRes: Int) {
+        ToggleButton(
+            checked = active == target,
+            onCheckedChange = { if (it) onSelect(target) },
+            buttonSize = ToggleButtonSize.Small,
+            shapes = chipShapes,
+            modifier = (if (isWidePanel) Modifier.fillMaxWidth() else Modifier)
+                .semantics { role = Role.RadioButton }
+        ) {
+            Text(stringResource(labelRes))
+        }
+    }
+
+    val chipsContent: @Composable ColumnScope.() -> Unit = {
+        if (isWidePanel) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TunerChip(TunerSection.EQ, R.string.cat_eq)
+                TunerChip(TunerSection.PEQ, R.string.cat_peq)
+                TunerChip(TunerSection.IEQ, R.string.cat_ieq)
+                TunerChip(TunerSection.OPTIMIZER, R.string.cat_optimizer)
+                TunerChip(TunerSection.BASS, R.string.cat_bass)
+                TunerChip(TunerSection.STAGE, R.string.cat_stage)
+                TunerChip(TunerSection.DYNAMICS, R.string.cat_dynamics)
+                if (controller.expertModeUnlocked) {
+                    TunerChip(TunerSection.REGULATOR, R.string.cat_regulator)
+                }
+                TunerChip(TunerSection.PROPS, R.string.cat_props)
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(chipScrollState),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                TunerChip(TunerSection.EQ, R.string.cat_eq)
+                TunerChip(TunerSection.PEQ, R.string.cat_peq)
+                TunerChip(TunerSection.IEQ, R.string.cat_ieq)
+                TunerChip(TunerSection.OPTIMIZER, R.string.cat_optimizer)
+                TunerChip(TunerSection.BASS, R.string.cat_bass)
+                TunerChip(TunerSection.STAGE, R.string.cat_stage)
+                TunerChip(TunerSection.DYNAMICS, R.string.cat_dynamics)
+                if (controller.expertModeUnlocked) {
+                    TunerChip(TunerSection.REGULATOR, R.string.cat_regulator)
+                }
+                TunerChip(TunerSection.PROPS, R.string.cat_props)
+            }
+        }
+        // Clean ColorOS-inspired + M3 Expressive Route, Tuning Sheet & 2x2 Native Dolby Profile Tiles
+        if (active != TunerSection.PROPS) {
+            val matchingTunings = remember(workDoc.tunings, controller.selectedEndpoint) {
+                workDoc.tunings.filter { it.endpointType == controller.selectedEndpoint }
+            }
+            routeSelectorStateHolder.SaveableStateProvider("route-selector") {
+                DolbyRouteAndProfileSelector(
+                    selectedEndpoint = controller.selectedEndpoint,
+                    detectedRouteLabel = controller.detectedRouteLabel,
+                    selectedProfileId = controller.selectedProfileId,
+                    selectedTuningName = controller.selectedTuningName,
+                    systemActiveTuningName = controller.realActiveTuningName,
+                    profiles = workDoc.profiles,
+                    matchingTunings = matchingTunings,
+                    showUnusedProfiles = controller.showUnusedProfiles,
+                    onSelectEndpoint = { controller.selectEndpointAndTuning(it) },
+                    onSelectProfile = { profile -> controller.selectProfileAndMatchTuning(profile.id, profile.name) },
+                    onSelectTuning = { controller.selectedTuningName = it },
+                    onRefreshLiveState = { controller.detectActiveAudioRoute(autoSelect = false) }
+                )
+            }
+        }
+    }
+
+    Column(
+        modifier = if (isWidePanel) {
+            Modifier
+                .fillMaxSize()
+                .verticalScroll(panelScrollState)
+                .padding(horizontal = DaxDimens.screenHorizontal, vertical = DaxDimens.tunerScreenVertical)
+        } else {
+            Modifier.fillMaxWidth()
+        },
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        content = chipsContent
+    )
+}
+
+/**
+ * The selected section editor, extracted verbatim from the original single
+ * column. Hoisted flags (locks, channel flags, MBDRC band) arrive as values
+ * with change callbacks; DSP edits still go through [controller] exactly as
+ * before (same haptics touch points, parameters and slider physics).
+ */
+@Composable
+private fun TunerSectionEditor(
+    controller: DaxTuneController,
+    workDoc: DaxDocument,
+    baseDoc: DaxDocument,
+    active: TunerSection,
+    geqLocked: Boolean,
+    onGeqLockedChange: (Boolean) -> Unit,
+    ieqLocked: Boolean,
+    onIeqLockedChange: (Boolean) -> Unit,
+    optimizerLocked: Boolean,
+    onOptimizerLockedChange: (Boolean) -> Unit,
+    linkOptimizerChannels: Boolean,
+    onLinkOptimizerChannelsChange: (Boolean) -> Unit,
+    editRightChannel: Boolean,
+    onEditRightChannelChange: (Boolean) -> Unit,
+    selectedMbdrcBand: Int,
+    onSelectedMbdrcBandChange: (Int) -> Unit,
+    mbdrcLocked: Boolean,
+    onMbdrcLockedChange: (Boolean) -> Unit
+) {
     val selectedProfile = workDoc.profiles.firstOrNull { it.id == controller.selectedProfileId }
         ?: workDoc.profiles.firstOrNull()
     val selectedTuning = workDoc.tunings.firstOrNull { it.name == controller.selectedTuningName }
         ?: workDoc.tunings.firstOrNull()
     val baseTuning = baseDoc.tunings.firstOrNull { it.name == selectedTuning?.name }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        // DSP Category Tabs (always at top for fast switching)
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(selected = section == TunerSection.EQ, onClick = { haptics.click(); section = TunerSection.EQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_eq)) })
-            FilterChip(selected = section == TunerSection.PEQ, onClick = { haptics.click(); section = TunerSection.PEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_peq)) })
-            FilterChip(selected = section == TunerSection.IEQ, onClick = { haptics.click(); section = TunerSection.IEQ }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_ieq)) })
-            FilterChip(selected = section == TunerSection.OPTIMIZER, onClick = { haptics.click(); section = TunerSection.OPTIMIZER }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_optimizer)) })
-            FilterChip(selected = section == TunerSection.BASS, onClick = { haptics.click(); section = TunerSection.BASS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_bass)) })
-            FilterChip(selected = section == TunerSection.DYNAMICS, onClick = { haptics.click(); section = TunerSection.DYNAMICS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_dynamics)) })
-            if (controller.expertModeUnlocked) {
-                FilterChip(selected = section == TunerSection.REGULATOR, onClick = { haptics.click(); section = TunerSection.REGULATOR }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_regulator)) })
-            }
-            FilterChip(selected = section == TunerSection.PROPS, onClick = { haptics.click(); section = TunerSection.PROPS }, shape = RoundedCornerShape(50), label = { Text(stringResource(R.string.cat_props)) })
-        }
-
-        if (section != TunerSection.PROPS) {
-            // Clean ColorOS-inspired + M3 Expressive Route, Tuning Sheet & 2x2 Native Dolby Profile Tiles
-            val matchingTunings = workDoc.tunings.filter { it.endpointType == controller.selectedEndpoint }
-            DolbyRouteAndProfileSelector(
-                selectedEndpoint = controller.selectedEndpoint,
-                detectedRouteLabel = controller.detectedRouteLabel,
-                selectedProfileId = controller.selectedProfileId,
-                selectedTuningName = controller.selectedTuningName,
-                profiles = workDoc.profiles,
-                matchingTunings = matchingTunings,
-                showUnusedProfiles = controller.showUnusedProfiles,
-                onSelectEndpoint = { controller.selectEndpointAndTuning(it) },
-                onSelectProfile = { profile -> controller.selectProfileAndMatchTuning(profile.id, profile.name) },
-                onSelectTuning = { controller.selectedTuningName = it }
-            )
-        }
-
-        when (section) {
-            TunerSection.EQ -> {
+    when (active) {
+        TunerSection.EQ -> {
                 val geq = workDoc.geqPresets.firstOrNull { it.id == controller.selectedProfileId }
                 val baseGeq = baseDoc.geqPresets.firstOrNull { it.id == controller.selectedProfileId }
                 val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
                 val spec = ParameterRegistry.findByTag("graphic-equalizer-bands")
-                val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -384) else (spec?.standardMin ?: -192)
-                val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 384) else (spec?.standardMax ?: 192)
+                val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -576) else (spec?.standardMin ?: -192)
+                val maxR = if (controller.expertModeUnlocked) (spec?.hardMax ?: 576) else (spec?.standardMax ?: 192)
                 val geqHasChanges = remember(geq, baseGeq) {
                     geq != null && baseGeq != null && geq.bands.indices.any { i ->
                         baseGeq.bands.getOrNull(i)?.gainRaw != geq.bands[i].gainRaw
@@ -150,17 +426,24 @@ fun TunerScreen(controller: DaxTuneController) {
                         onCheckedChange = if (ep != null) {
                             { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "graphic-equalizer-enable", it.toString()) }
                         } else null,
-                        canReset = geqHasChanges,
+                        canReset = geqHasChanges && !geqLocked,
                         onReset = geq?.let { g -> { controller.resetGeqPreset(g.id) } },
                         isLocked = geqLocked,
-                        onLockToggle = { geqLocked = it }
+                        onLockToggle = { onGeqLockedChange(it) }
                     )
                     if (geq != null) {
+                        val geqWorkingPoints = remember(geq) {
+                            geq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) }
+                        }
+                        val geqBasePoints = remember(baseGeq) {
+                            baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty()
+                        }
                         DspCurveCanvas(
-                            workingPoints = geq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
-                            basePoints = baseGeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
+                            workingPoints = geqWorkingPoints,
+                            basePoints = geqBasePoints,
                             minRaw = minR,
                             maxRaw = maxR,
+                            enabled = ep?.getBool("graphic-equalizer-enable") == true,
                             showHeader = false,
                             externalLocked = geqLocked,
                             onPointChanged = { idx, newRaw -> controller.updateGeqBand(geq.id, idx, newRaw) }
@@ -169,7 +452,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.PEQ -> {
+        TunerSection.PEQ -> {
                 if (selectedTuning != null && selectedTuning.params.containsKey("complex-equalizer-enable")) {
                     ComplexEqSection(
                         controller = controller,
@@ -187,7 +470,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.IEQ -> {
+        TunerSection.IEQ -> {
                 val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
                 val activeIeqId = ep?.selectedIeqPresetId ?: workDoc.ieqPresets.firstOrNull()?.id
                 val activeIeq = workDoc.ieqPresets.firstOrNull { it.id == activeIeqId }
@@ -205,17 +488,18 @@ fun TunerScreen(controller: DaxTuneController) {
                         onCheckedChange = if (ep != null) {
                             { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-enable", it.toString()) }
                         } else null,
-                        canReset = ieqHasChanges,
+                        canReset = ieqHasChanges && !ieqLocked,
                         onReset = activeIeq?.let { p -> { controller.resetIeqPreset(p.id) } },
                         isLocked = ieqLocked,
-                        onLockToggle = { ieqLocked = it }
+                        onLockToggle = { onIeqLockedChange(it) }
                     )
                     if (ep != null) {
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "IEQ Amount",
                             rawValue = ep.getInt("ieq-amount", 5),
                             minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
-                            onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-amount", it.toString()) }
+                            onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "ieq-amount", it.toString()) },
+                            enabled = !ieqLocked
                         )
                         if (workDoc.ieqPresets.isNotEmpty()) {
                             val activeIeqIdx = workDoc.ieqPresets.indexOfFirst { it.id == ep.selectedIeqPresetId }
@@ -228,18 +512,29 @@ fun TunerScreen(controller: DaxTuneController) {
                                     val chosen = workDoc.ieqPresets.getOrNull(idx) ?: return@ExpressiveConnectedToggleGroup
                                     controller.updateProfileEndpointIeqPreset(selectedProfile.id, ep.endpointId, chosen.id)
                                 },
+                                enabled = !ieqLocked,
                                 height = 40.dp
                             )
                         }
                     }
                     if (activeIeq != null) {
-                        val ieqSpec = ParameterRegistry.findByTag("ieq-bands")!!
+                        // Registry fallback mirrors the ieq-bands spec
+                        // (-30..+30 dB hard, -12..+16 dB standard) so a missing
+                        // registry entry degrades instead of crashing.
+                        val ieqSpec = ParameterRegistry.findByTag("ieq-bands")
+                        val ieqWorkingPoints = remember(activeIeq) {
+                            activeIeq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) }
+                        }
+                        val ieqBasePoints = remember(baseIeq) {
+                            baseIeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty()
+                        }
                         DspCurveCanvas(
-                            workingPoints = activeIeq.bands.map { CurvePoint(it.frequencyHz, it.gainRaw) },
-                            basePoints = baseIeq?.bands?.map { CurvePoint(it.frequencyHz, it.gainRaw) }.orEmpty(),
-                            minRaw = if (controller.expertModeUnlocked) ieqSpec.hardMin else ieqSpec.standardMin,
-                            maxRaw = if (controller.expertModeUnlocked) ieqSpec.hardMax else ieqSpec.standardMax,
+                            workingPoints = ieqWorkingPoints,
+                            basePoints = ieqBasePoints,
+                            minRaw = if (controller.expertModeUnlocked) (ieqSpec?.hardMin ?: -480) else (ieqSpec?.standardMin ?: -192),
+                            maxRaw = if (controller.expertModeUnlocked) (ieqSpec?.hardMax ?: 480) else (ieqSpec?.standardMax ?: 256),
                             accentColor = MaterialTheme.colorScheme.secondary,
+                            enabled = ep?.getBool("ieq-enable") == true,
                             showHeader = false,
                             externalLocked = ieqLocked,
                             onPointChanged = { idx, newRaw -> controller.updateIeqBand(activeIeq.id, idx, newRaw) }
@@ -248,7 +543,7 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.OPTIMIZER -> {
+        TunerSection.OPTIMIZER -> {
                 if (selectedTuning != null) {
                     val spec = ParameterRegistry.findByTag("audio-optimizer-bands")
                     val minR = if (controller.expertModeUnlocked) (spec?.hardMin ?: -480) else (spec?.standardMin ?: -192)
@@ -266,10 +561,10 @@ fun TunerScreen(controller: DaxTuneController) {
                             title = "Audio Optimizer",
                             checked = selectedTuning.getBool("audio-optimizer-enable"),
                             onCheckedChange = { controller.updateTuningParam(selectedTuning.name, "audio-optimizer-enable", it.toString()) },
-                            canReset = optHasChanges,
+                            canReset = optHasChanges && !optimizerLocked,
                             onReset = { controller.resetOptimizerBands(selectedTuning.name) },
                             isLocked = optimizerLocked,
-                            onLockToggle = { optimizerLocked = it }
+                            onLockToggle = { onOptimizerLockedChange(it) }
                         )
                         val optModeIdx = when {
                             linkOptimizerChannels -> 0
@@ -281,28 +576,36 @@ fun TunerScreen(controller: DaxTuneController) {
                             selectedIndex = optModeIdx,
                             onSelected = { idx ->
                                 when (idx) {
-                                    0 -> linkOptimizerChannels = true
+                                    0 -> onLinkOptimizerChannelsChange(true)
                                     1 -> {
-                                        linkOptimizerChannels = false
-                                        editRightChannel = false
+                                        onLinkOptimizerChannelsChange(false)
+                                        onEditRightChannelChange(false)
                                     }
                                     else -> {
-                                        linkOptimizerChannels = false
-                                        editRightChannel = true
+                                        onLinkOptimizerChannelsChange(false)
+                                        onEditRightChannelChange(true)
                                     }
                                 }
                             },
                             height = 38.dp
                         )
+                        val optEditRight = !linkOptimizerChannels && editRightChannel
+                        val optWorkingPoints = remember(selectedTuning.optimizerBands, optEditRight) {
+                            selectedTuning.optimizerBands.map {
+                                CurvePoint(it.frequencyHz, if (optEditRight) it.gainRightRaw else it.gainLeftRaw)
+                            }
+                        }
+                        val optBasePoints = remember(baseTuning?.optimizerBands, optEditRight) {
+                            baseTuning?.optimizerBands?.map {
+                                CurvePoint(it.frequencyHz, if (optEditRight) it.gainRightRaw else it.gainLeftRaw)
+                            }.orEmpty()
+                        }
                         DspCurveCanvas(
-                            workingPoints = selectedTuning.optimizerBands.map {
-                                CurvePoint(it.frequencyHz, if (!linkOptimizerChannels && editRightChannel) it.gainRightRaw else it.gainLeftRaw)
-                            },
-                            basePoints = baseTuning?.optimizerBands?.map {
-                                CurvePoint(it.frequencyHz, if (!linkOptimizerChannels && editRightChannel) it.gainRightRaw else it.gainLeftRaw)
-                            }.orEmpty(),
+                            workingPoints = optWorkingPoints,
+                            basePoints = optBasePoints,
                             minRaw = minR,
                             maxRaw = maxR,
+                            enabled = selectedTuning.getBool("audio-optimizer-enable"),
                             showHeader = false,
                             externalLocked = optimizerLocked,
                             onPointChanged = { idx, newRaw ->
@@ -320,508 +623,216 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.BASS -> {
+        TunerSection.BASS -> {
                 if (selectedTuning != null) {
                     val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
-                    val bebSpec = ParameterRegistry.findByTag("bass-enhancer-boost")!!
+                    BassEnhancerSection(
+                        controller = controller,
+                        selectedProfile = selectedProfile,
+                        ep = ep,
+                        selectedTuning = selectedTuning,
+                        baseTuning = baseTuning
+                    )
 
-                    // Card 1: Bass Enhancer, Extraction & Primary Virtual Bass
-                    ExpressiveTunerCard {
-                        if (ep != null) {
-                            BoolParamRow(
-                                label = "Bass Enhancer",
-                                checked = ep.getBool("bass-enhancer-enable"),
-                                onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "bass-enhancer-enable", it.toString()) }
-                            )
-                        }
-                        SliderParamRow(
-                            label = "Bass Enhancer Boost",
-                            rawValue = selectedTuning.getInt("bass-enhancer-boost"),
-                            minRaw = 0,
-                            maxRaw = if (controller.expertModeUnlocked) bebSpec.hardMax else bebSpec.standardMax,
-                            unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "bass-enhancer-boost", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Bass Enhancer Cutoff",
-                            rawValue = selectedTuning.getInt("bass-enhancer-cutoff-frequency", 105),
-                            minRaw = 20, maxRaw = 500, unit = ParamUnit.HERTZ,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "bass-enhancer-cutoff-frequency", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Bass Enhancer Width",
-                            rawValue = selectedTuning.getInt("bass-enhancer-width", 2),
-                            minRaw = 2, maxRaw = 64, unit = ParamUnit.SIXTEENTH_OCTAVE,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "bass-enhancer-width", it.toString()) }
-                        )
-                        HorizontalDivider()
-                        BoolParamRow(
-                            label = "Bass Extraction",
-                            checked = selectedTuning.getBool("bass-extraction-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "bass-extraction-enable", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Bass Extraction Cutoff",
-                            rawValue = selectedTuning.getInt("bass-extraction-cutoff-frequency", 200),
-                            minRaw = 45, maxRaw = 500, unit = ParamUnit.HERTZ,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "bass-extraction-cutoff-frequency", it.toString()) }
-                        )
-                        HorizontalDivider()
-                        if (ep != null) {
-                            BoolParamRow(
-                                label = "Virtual Bass Process",
-                                checked = ep.getBool("virtual-bass-process-enable"),
-                                onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "virtual-bass-process-enable", it.toString()) }
-                            )
-                        }
-                        SliderParamRow(
-                            label = "Virtual Bass Mode (0–3)",
-                            rawValue = selectedTuning.getInt("virtual-bass-mode"),
-                            minRaw = 0, maxRaw = 3, unit = ParamUnit.ENUM_INDEX,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtual-bass-mode", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Virtual Bass Overall Gain",
-                            rawValue = selectedTuning.getInt("virtual-bass-overall-gain"),
-                            minRaw = -480, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtual-bass-overall-gain", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Virtual Bass Slope Gain",
-                            rawValue = selectedTuning.getInt("virtual-bass-slope-gain"),
-                            minRaw = -3, maxRaw = 0, unit = ParamUnit.DB_PER_OCTAVE,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtual-bass-slope-gain", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Virtual Bass Rolloff Gain",
-                            rawValue = selectedTuning.getInt("virtual-bass-rolloff-gain"),
-                            minRaw = -480, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtual-bass-rolloff-gain", it.toString()) }
-                        )
-                        SliderParamRow(
-                            label = "Virtual Bass Blend Linear Gain",
-                            rawValue = selectedTuning.getInt("virtual-bass-blend-linear-gain"),
-                            minRaw = -32, maxRaw = 32, unit = ParamUnit.INTEGER,
-                            onChanged = { controller.updateTuningParam(selectedTuning.name, "virtual-bass-blend-linear-gain", it.toString()) }
-                        )
-                    }
+                    VirtualBassSection(
+                        controller = controller,
+                        selectedProfile = selectedProfile,
+                        ep = ep,
+                        selectedTuning = selectedTuning,
+                        baseTuning = baseTuning
+                    )
 
                     // Card 2: Bass MBDRC (8-Band Multi-Band DRC — decoded from libswdap_sp.so)
-                    val mbdrcBands = selectedTuning.getBassMbdrcBands()
+                    val mbdrcBands = remember(selectedTuning) { selectedTuning.getBassMbdrcBands() }
+                    val baseMbdrcBands = remember(baseTuning) { baseTuning?.getBassMbdrcBands().orEmpty() }
                     if (selectedTuning.params.containsKey("bass-mbdrc-enable") || mbdrcBands.isNotEmpty()) {
-                        CollapsibleTunerCard(title = stringResource(R.string.tuner_section_mbdrc)) {
-                            BoolParamRow(
-                                label = "Bass MBDRC Enable",
-                                checked = selectedTuning.getBool("bass-mbdrc-enable"),
-                                onChecked = { controller.updateTuningParam(selectedTuning.name, "bass-mbdrc-enable", it.toString()) }
-                            )
-                            if (mbdrcBands.isNotEmpty()) {
-                                val safeIdx = selectedMbdrcBand.coerceIn(0, mbdrcBands.lastIndex)
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    mbdrcBands.forEachIndexed { idx, band ->
-                                        FilterChip(
-                                            selected = safeIdx == idx,
-                                            onClick = { selectedMbdrcBand = idx },
-                                            shape = RoundedCornerShape(50),
-                                            label = { Text("B${idx + 1}${if (band.enabled) " •" else ""}") }
-                                        )
-                                    }
+                        MbdrcEditorCanvas(
+                            title = stringResource(R.string.tuner_section_mbdrc),
+                            workingBands = mbdrcBands,
+                            baseBands = baseMbdrcBands,
+                            enabled = selectedTuning.getBool("bass-mbdrc-enable"),
+                            selectedBandIndex = selectedMbdrcBand,
+                            locked = mbdrcLocked,
+                            onEnabledChange = {
+                                controller.updateTuningParam(selectedTuning.name, "bass-mbdrc-enable", it.toString())
+                            },
+                            onBandSelected = onSelectedMbdrcBandChange,
+                            onBandChanged = { index, updated ->
+                                controller.updateBassMbdrcBand(selectedTuning.name, index, updated)
+                            },
+                            onCopyBandToAll = {
+                                val sourceIndex = selectedMbdrcBand.coerceIn(0, mbdrcBands.lastIndex)
+                                val source = mbdrcBands[sourceIndex]
+                                controller.updateAllBassMbdrcBands(
+                                    selectedTuning.name,
+                                    List(BassMbdrcBand.BAND_COUNT) { source }
+                                )
+                            },
+                            onResetAll = { controller.resetBassMbdrcBands(selectedTuning.name) },
+                            onResetBand = { index ->
+                                baseMbdrcBands.getOrNull(index)?.let {
+                                    controller.updateBassMbdrcBand(selectedTuning.name, index, it)
                                 }
-                                val b = mbdrcBands[safeIdx]
-                                BoolParamRow(
-                                    label = "Band ${safeIdx + 1} Active",
-                                    checked = b.enabled,
-                                    onChecked = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(enabled = it)) }
-                                )
-                                SliderParamRow(
-                                    label = "Knee 1 Threshold",
-                                    rawValue = b.thresh1Raw,
-                                    minRaw = -1600, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { v ->
-                                        val t2 = b.thresh2Raw.coerceAtLeast(v)
-                                        val t3 = b.thresh3Raw.coerceAtLeast(t2)
-                                        val t4 = b.thresh4Raw.coerceAtLeast(t3)
-                                        controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(thresh1Raw = v, thresh2Raw = t2, thresh3Raw = t3, thresh4Raw = t4))
-                                    }
-                                )
-                                SliderParamRow(
-                                    label = "Knee 2 (Boost) Threshold",
-                                    rawValue = b.thresh2Raw,
-                                    minRaw = -1600, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { v ->
-                                        val c = v.coerceAtLeast(b.thresh1Raw)
-                                        val t3 = b.thresh3Raw.coerceAtLeast(c)
-                                        val t4 = b.thresh4Raw.coerceAtLeast(t3)
-                                        controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(thresh2Raw = c, thresh3Raw = t3, thresh4Raw = t4))
-                                    }
-                                )
-                                SliderParamRow(
-                                    label = "Knee 3 (Cut) Threshold",
-                                    rawValue = b.thresh3Raw,
-                                    minRaw = -1600, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { v ->
-                                        val c = v.coerceAtLeast(b.thresh2Raw)
-                                        val t4 = b.thresh4Raw.coerceAtLeast(c)
-                                        controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(thresh3Raw = c, thresh4Raw = t4))
-                                    }
-                                )
-                                SliderParamRow(
-                                    label = "Knee 4 (Limiter) Threshold",
-                                    rawValue = b.thresh4Raw,
-                                    minRaw = -1600, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { v ->
-                                        val c = v.coerceAtLeast(b.thresh3Raw)
-                                        controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(thresh4Raw = c))
-                                    }
-                                )
-                                SliderParamRow(
-                                    label = "Low Gain",
-                                    rawValue = b.gainLowRaw,
-                                    minRaw = -480, maxRaw = 480, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(gainLowRaw = it)) }
-                                )
-                                SliderParamRow(
-                                    label = "High Gain",
-                                    rawValue = b.gainHighRaw,
-                                    minRaw = -480, maxRaw = 480, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(gainHighRaw = it)) }
-                                )
-                                SliderParamRow(
-                                    label = "Post Gain",
-                                    rawValue = b.postGainRaw,
-                                    minRaw = -480, maxRaw = 480, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(postGainRaw = it)) }
-                                )
-                                SliderParamRow(
-                                    label = "Attack Time",
-                                    rawValue = b.attackMs,
-                                    minRaw = 1, maxRaw = 250, unit = ParamUnit.MILLISECONDS,
-                                    onChanged = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(attackMs = it)) }
-                                )
-                                SliderParamRow(
-                                    label = "Release Time",
-                                    rawValue = b.releaseMs,
-                                    minRaw = 1, maxRaw = 500, unit = ParamUnit.MILLISECONDS,
-                                    onChanged = { controller.updateBassMbdrcBand(selectedTuning.name, safeIdx, b.copy(releaseMs = it)) }
-                                )
-                            }
-                        }
+                            },
+                            onLockChange = onMbdrcLockedChange
+                        )
                     }
 
-                    // Card 3: Virtual Bass Advanced (Frequencies, Harmonics, HybGains, Compressor)
-                    CollapsibleTunerCard(title = stringResource(R.string.tuner_section_vb_advanced)) {
-                        val srcLow = selectedTuning.getAttrInt("virtual-bass-src-freqs", "frequency_low", 40)
-                        val srcHigh = selectedTuning.getAttrInt("virtual-bass-src-freqs", "frequency_high", 151)
-                        SliderParamRow(
-                            label = "Src Freq Low",
-                            rawValue = srcLow, minRaw = 30, maxRaw = 90, unit = ParamUnit.HERTZ,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-src-freqs",
-                                    linkedMapOf("frequency_low" to v, "frequency_high" to srcHigh),
-                                    intArrayOf(v, srcHigh)
-                                )
-                            }
-                        )
-                        SliderParamRow(
-                            label = "Src Freq High",
-                            rawValue = srcHigh, minRaw = 90, maxRaw = 270, unit = ParamUnit.HERTZ,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-src-freqs",
-                                    linkedMapOf("frequency_low" to srcLow, "frequency_high" to v),
-                                    intArrayOf(srcLow, v)
-                                )
-                            }
-                        )
-                        val mixLow = selectedTuning.getAttrInt("virtual-bass-mix-freqs", "frequency_low", 40)
-                        val mixHigh = selectedTuning.getAttrInt("virtual-bass-mix-freqs", "frequency_high", 498)
-                        SliderParamRow(
-                            label = "Mix Freq Low",
-                            rawValue = mixLow, minRaw = 0, maxRaw = 375, unit = ParamUnit.HERTZ,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-mix-freqs",
-                                    linkedMapOf("frequency_low" to v, "frequency_high" to mixHigh),
-                                    intArrayOf(v, mixHigh)
-                                )
-                            }
-                        )
-                        SliderParamRow(
-                            label = "Mix Freq High",
-                            rawValue = mixHigh, minRaw = 281, maxRaw = 938, unit = ParamUnit.HERTZ,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-mix-freqs",
-                                    linkedMapOf("frequency_low" to mixLow, "frequency_high" to v),
-                                    intArrayOf(mixLow, v)
-                                )
-                            }
-                        )
-                        val vbMixFreq = selectedTuning.getIntList("virtual-bass-mix-frequency")
-                        if (vbMixFreq.size == 2) {
-                            HorizontalDivider()
-                            SliderParamRow(
-                                label = "VB Mix Frequency Low",
-                                rawValue = vbMixFreq[0], minRaw = 0, maxRaw = 1500, unit = ParamUnit.HERTZ,
-                                onChanged = { v ->
-                                    val hi = vbMixFreq[1].coerceAtLeast(v)
-                                    controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-mix-frequency", listOf(v, hi))
-                                }
-                            )
-                            SliderParamRow(
-                                label = "VB Mix Frequency High",
-                                rawValue = vbMixFreq[1], minRaw = 0, maxRaw = 1500, unit = ParamUnit.HERTZ,
-                                onChanged = { v ->
-                                    val lo = vbMixFreq[0].coerceAtMost(v)
-                                    controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-mix-frequency", listOf(lo, v))
-                                }
-                            )
-                        }
-                        val h2 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_2", -6)
-                        val h3 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_3", -30)
-                        val h4 = selectedTuning.getAttrInt("virtual-bass-subgains", "harmonic_4", -192)
-                        HorizontalDivider()
-                        SliderParamRow(
-                            label = "Subgain Harmonic 2",
-                            rawValue = h2, minRaw = -480, maxRaw = 96, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-subgains",
-                                    linkedMapOf("harmonic_2" to v, "harmonic_3" to h3, "harmonic_4" to h4),
-                                    intArrayOf(v, h3, h4)
-                                )
-                            }
-                        )
-                        SliderParamRow(
-                            label = "Subgain Harmonic 3",
-                            rawValue = h3, minRaw = -480, maxRaw = 96, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-subgains",
-                                    linkedMapOf("harmonic_2" to h2, "harmonic_3" to v, "harmonic_4" to h4),
-                                    intArrayOf(h2, v, h4)
-                                )
-                            }
-                        )
-                        SliderParamRow(
-                            label = "Subgain Harmonic 4",
-                            rawValue = h4, minRaw = -480, maxRaw = 96, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { v ->
-                                controller.updateTuningAttrParam(
-                                    selectedTuning.name, "virtual-bass-subgains",
-                                    linkedMapOf("harmonic_2" to h2, "harmonic_3" to h3, "harmonic_4" to v),
-                                    intArrayOf(h2, h3, v)
-                                )
-                            }
-                        )
 
-                        val harmGains = selectedTuning.getIntList("virtual-bass-harmgains")
-                        if (harmGains.size == 4) {
-                            HorizontalDivider()
-                            harmGains.forEachIndexed { idx, gVal ->
-                                SliderParamRow(
-                                    label = "Harmonic Gain #${idx + 1}",
-                                    rawValue = gVal, minRaw = -480, maxRaw = 480, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { nv ->
-                                        val next = harmGains.toMutableList().apply { this[idx] = nv }
-                                        controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-harmgains", next)
-                                    }
-                                )
-                            }
-                        }
-
-                        val hybGains = selectedTuning.getIntList("virtual-bass-hybgains")
-                        if (hybGains.size == 6) {
-                            HorizontalDivider()
-                            hybGains.forEachIndexed { idx, gVal ->
-                                SliderParamRow(
-                                    label = "Hybrid Gain #${idx + 1}",
-                                    rawValue = gVal, minRaw = -480, maxRaw = 480, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { nv ->
-                                        val next = hybGains.toMutableList().apply { this[idx] = nv }
-                                        controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-hybgains", next)
-                                    }
-                                )
-                            }
-                        }
-
-                        val vbComp = selectedTuning.getIntList("virtual-bass-compressor-tuning")
-                        if (vbComp.size == 7) {
-                            HorizontalDivider()
-                            val labels = listOf(
-                                Triple("VB Comp Enable", 0, 1),
-                                Triple("VB Comp Gain", -384, 384),
-                                Triple("VB Comp Threshold", -1600, 0),
-                                Triple("VB Comp Ratio", 16, 128),
-                                Triple("VB Comp Knee", 0, 192),
-                                Triple("VB Comp Attack (ms)", 1, 1000),
-                                Triple("VB Comp Release (ms)", 1, 1000)
-                            )
-                            val units = listOf(
-                                ParamUnit.INTEGER, ParamUnit.SIXTEENTH_DB, ParamUnit.SIXTEENTH_DB,
-                                ParamUnit.INTEGER, ParamUnit.SIXTEENTH_DB, ParamUnit.MILLISECONDS, ParamUnit.MILLISECONDS
-                            )
-                            labels.forEachIndexed { idx, (lbl, mn, mx) ->
-                                SliderParamRow(
-                                    label = lbl,
-                                    rawValue = vbComp[idx], minRaw = mn, maxRaw = mx, unit = units[idx],
-                                    onChanged = { nv ->
-                                        val next = vbComp.toMutableList().apply { this[idx] = nv }
-                                        controller.updateTuningIntArrayParam(selectedTuning.name, "virtual-bass-compressor-tuning", next)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // Card 4: Surround & Virtualizer (context-filtered by Speaker vs Headphones!)
-                    CollapsibleTunerCard(title = stringResource(R.string.tuner_section_virtualizer)) {
-                        val isHeadphoneRoute = controller.selectedEndpoint == "headphone"
-                        if (ep != null) {
-                            BoolParamRow(
-                                label = "Surround Decoder",
-                                checked = ep.getBool("surround-decoder-enable"),
-                                onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "surround-decoder-enable", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Surround Boost",
-                                rawValue = ep.getInt("surround-boost"),
-                                minRaw = 0, maxRaw = 96, unit = ParamUnit.SIXTEENTH_DB,
-                                onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "surround-boost", it.toString()) }
-                            )
-                            BoolParamRow(
-                                label = "Virtualizer Enable",
-                                checked = ep.getBool("virtualizer-enable"),
-                                onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "virtualizer-enable", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Virtualizer Start Band",
-                                rawValue = ep.getInt("virtualizer-start-band"),
-                                minRaw = 0, maxRaw = 18, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "virtualizer-start-band", it.toString()) }
-                            )
-                            if (isHeadphoneRoute) {
-                                SliderParamRow(
-                                    label = "Headphone Steerer Distance",
-                                    rawValue = ep.getInt("headphone-virtualizer-steerer-source-distance", 4),
-                                    minRaw = 4, maxRaw = 64, unit = ParamUnit.INTEGER,
-                                    onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "headphone-virtualizer-steerer-source-distance", it.toString()) }
-                                )
-                            }
-                        }
-                        if (selectedProfile != null) {
-                            HorizontalDivider()
-                            SliderParamRow(
-                                label = "Diffuse Relocating to Front",
-                                rawValue = selectedProfile.getInt("surround-decoder-diffuse-relocating-to-front-amount"),
-                                minRaw = 0, maxRaw = 8, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateProfileParam(selectedProfile.id, "surround-decoder-diffuse-relocating-to-front-amount", it.toString()) }
-                            )
-                            if (isHeadphoneRoute) {
-                                SliderParamRow(
-                                    label = "Headphone Virtualizer Mode (0–2)",
-                                    rawValue = selectedProfile.getInt("headphone-virtualizer-mode"),
-                                    minRaw = 0, maxRaw = 2, unit = ParamUnit.ENUM_INDEX,
-                                    onChanged = { controller.updateProfileParam(selectedProfile.id, "headphone-virtualizer-mode", it.toString()) }
-                                )
-                                SliderParamRow(
-                                    label = "Headphone L/R Angle",
-                                    rawValue = selectedProfile.getInt("advanced-headphone-virtualizer-lr-angle", 45),
-                                    minRaw = 0, maxRaw = 90, unit = ParamUnit.DEGREES,
-                                    onChanged = { controller.updateProfileParam(selectedProfile.id, "advanced-headphone-virtualizer-lr-angle", it.toString()) }
-                                )
-                            }
-                        }
-                        if (!isHeadphoneRoute) {
-                            HorizontalDivider()
-                            SliderParamRow(
-                                label = "Speaker Virtualizer Mode (0–2)",
-                                rawValue = selectedTuning.getInt("speaker-virtualizer-mode"),
-                                minRaw = 0, maxRaw = 2, unit = ParamUnit.ENUM_INDEX,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "speaker-virtualizer-mode", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Height Filter Mode (0–3)",
-                                rawValue = selectedTuning.getInt("height-filter-mode"),
-                                minRaw = 0, maxRaw = 3, unit = ParamUnit.ENUM_INDEX,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "height-filter-mode", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Speaker Virtualizer Start Bin",
-                                rawValue = selectedTuning.getInt("advanced-speaker-virtualizer-start-bin", 6),
-                                minRaw = 0, maxRaw = 76, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "advanced-speaker-virtualizer-start-bin", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Front Speaker Angle",
-                                rawValue = selectedTuning.getInt("virtualizer-front-speaker-angle", 22),
-                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-front-speaker-angle", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Height Speaker Angle",
-                                rawValue = selectedTuning.getInt("virtualizer-height-speaker-angle", 10),
-                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-height-speaker-angle", it.toString()) }
-                            )
-                            SliderParamRow(
-                                label = "Surround Speaker Angle",
-                                rawValue = selectedTuning.getInt("virtualizer-surround-speaker-angle", 10),
-                                minRaw = 0, maxRaw = 30, unit = ParamUnit.DEGREES,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "virtualizer-surround-speaker-angle", it.toString()) }
-                            )
-                        }
-                    }
                 }
             }
 
-            TunerSection.DYNAMICS -> {
+        TunerSection.STAGE -> {
+                if (selectedTuning != null) {
+                    StageSection(controller, selectedProfile, selectedProfile?.endpoints?.get(controller.selectedEndpoint), selectedTuning, baseTuning)
+                }
+            }
+
+        TunerSection.DYNAMICS -> {
                 val ep = selectedProfile?.endpoints?.get(controller.selectedEndpoint)
                 if (ep != null && selectedTuning != null) {
-                    val vmbSpec = ParameterRegistry.findByTag("volmax-boost")!!
-                    val calSpec = ParameterRegistry.findByTag("calibration-boost")!!
+                    // Registry fallbacks mirror the specs (0..+12 dB hard,
+                    // 0..+6 dB standard) so a missing entry degrades, not crashes.
+                    val vmbSpec = ParameterRegistry.findByTag("volmax-boost")
+                    val calSpec = ParameterRegistry.findByTag("calibration-boost")
+                    val baseEndpoint = baseDoc.profiles
+                        .firstOrNull { it.id == selectedProfile.id }
+                        ?.endpoints?.get(ep.endpointId)
+                    var levelerLocked by rememberSaveable(selectedTuning.name, ep.endpointId) {
+                        mutableStateOf(false)
+                    }
+                    val levelerEnableTag = "volume-leveler-enable"
+                    val levelerAmountTag = "volume-leveler-amount"
+                    val levelerInTag = "volume-leveler-in-target"
+                    val levelerOutTag = "volume-leveler-out-target"
+                    val levelerCompressorTag = "volume-leveler-compressor-enable"
+                    val levelerEndpointTags = listOf(
+                        levelerEnableTag,
+                        levelerAmountTag,
+                        levelerInTag,
+                        levelerOutTag
+                    )
+                    val hasLevelerEndpointChanges = baseEndpoint != null && levelerEndpointTags.any { tag ->
+                        baseEndpoint.params.containsKey(tag) && when (tag) {
+                            levelerEnableTag -> ep.getBool(tag) != baseEndpoint.getBool(tag)
+                            else -> ep.params[tag]?.value != baseEndpoint.params[tag]?.value
+                        }
+                    }
+                    val baseCompressorValue = baseTuning?.params?.get(levelerCompressorTag)?.value
+                    val hasCompressorChange = baseCompressorValue != null &&
+                        selectedTuning.getBool(levelerCompressorTag) != baseTuning.getBool(levelerCompressorTag)
+                    val canResetLeveler = !levelerLocked &&
+                        (hasLevelerEndpointChanges || hasCompressorChange)
 
-                    // Card 1: Volume Leveler, Modeler, Boost & Peak Limiter
+                    // Card 1: Volume Leveler (canvas + amount/target sliders + compressor)
+                    // The lock keeps covering all leveler edits below the master switch
+                    // (targets, amount, compressor); the master switch stays active.
                     ExpressiveTunerCard {
-                        BoolParamRow(
-                            label = "Volume Leveler",
-                            checked = ep.getBool("volume-leveler-enable"),
-                            onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "volume-leveler-enable", it.toString()) }
+                        EqualizerCardHeader(
+                            title = stringResource(R.string.tuner_section_leveler),
+                            checked = ep.getBool(levelerEnableTag),
+                            onCheckedChange = { next ->
+                                controller.updateProfileEndpointParam(
+                                    selectedProfile.id, ep.endpointId, levelerEnableTag, next.toString()
+                                )
+                            },
+                            canReset = canResetLeveler,
+                            onReset = {
+                                if (hasLevelerEndpointChanges) {
+                                    listOf(levelerAmountTag, levelerInTag, levelerOutTag).forEach { tag ->
+                                        baseEndpoint.params[tag]?.value?.let { raw ->
+                                            if (ep.params[tag]?.value != raw) {
+                                                controller.updateProfileEndpointParam(
+                                                    selectedProfile.id, ep.endpointId, tag, raw
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (baseEndpoint.params.containsKey(levelerEnableTag)) {
+                                        controller.updateProfileEndpointParam(
+                                            selectedProfile.id,
+                                            ep.endpointId,
+                                            levelerEnableTag,
+                                            baseEndpoint.getBool(levelerEnableTag).toString()
+                                        )
+                                    }
+                                }
+                                if (hasCompressorChange) {
+                                    controller.updateTuningParam(
+                                        selectedTuning.name, levelerCompressorTag, baseCompressorValue
+                                    )
+                                }
+                            },
+                            isLocked = levelerLocked,
+                            onLockToggle = { levelerLocked = it }
                         )
-                        SliderParamRow(
-                            label = "Leveler Amount",
+                        VolumeLevelerCanvas(
+                            amount = ep.getInt("volume-leveler-amount"),
+                            inTargetRaw = ep.getInt(levelerInTag, -256),
+                            outTargetRaw = ep.getInt(levelerOutTag, -256),
+                            enabled = ep.getBool(levelerEnableTag),
+                            isLocked = levelerLocked,
+                            onTargetsChanged = { inRaw, outRaw ->
+                                if (!levelerLocked) {
+                                    val snappedIn = ((inRaw / 16f).roundToInt() * 16).coerceIn(-640, 0)
+                                    val snappedOut = ((outRaw / 16f).roundToInt() * 16).coerceIn(-640, 0)
+                                    if (ep.getInt(levelerInTag, -256) != snappedIn) {
+                                        controller.updateProfileEndpointParam(
+                                            selectedProfile.id, ep.endpointId, levelerInTag, snappedIn.toString()
+                                        )
+                                    }
+                                    if (ep.getInt(levelerOutTag, -256) != snappedOut) {
+                                        controller.updateProfileEndpointParam(
+                                            selectedProfile.id, ep.endpointId, levelerOutTag, snappedOut.toString()
+                                        )
+                                    }
+                                }
+                            }
+                        )
+                        TunerSliderParamRow(
+                            label = stringResource(R.string.tuner_leveler_amount),
                             rawValue = ep.getInt("volume-leveler-amount"),
                             minRaw = 0, maxRaw = 10, unit = ParamUnit.INTEGER,
-                            onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "volume-leveler-amount", it.toString()) }
+                            onChanged = { if (!levelerLocked) controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, levelerAmountTag, it.toString()) },
+                            enabled = !levelerLocked
                         )
-                        SliderParamRow(
-                            label = "Leveler In Target",
-                            rawValue = ep.getInt("volume-leveler-in-target", -256),
-                            minRaw = -640, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "volume-leveler-in-target", it.toString()) }
+                        TunerSliderParamRow(
+                            label = stringResource(R.string.tuner_leveler_in_target),
+                            rawValue = ep.getInt(levelerInTag, -256),
+                            minRaw = -640, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB, dbFs = true,
+                            onChanged = { if (!levelerLocked) controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, levelerInTag, it.toString()) },
+                            enabled = !levelerLocked
                         )
-                        SliderParamRow(
-                            label = "Leveler Out Target",
-                            rawValue = ep.getInt("volume-leveler-out-target", -256),
-                            minRaw = -640, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                            onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "volume-leveler-out-target", it.toString()) }
+                        TunerSliderParamRow(
+                            label = stringResource(R.string.tuner_leveler_out_target),
+                            rawValue = ep.getInt(levelerOutTag, -256),
+                            minRaw = -640, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB, dbFs = true,
+                            onChanged = { if (!levelerLocked) controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, levelerOutTag, it.toString()) },
+                            enabled = !levelerLocked
                         )
                         BoolParamRow(
-                            label = "Leveler Compressor",
-                            checked = selectedTuning.getBool("volume-leveler-compressor-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "volume-leveler-compressor-enable", it.toString()) }
+                            label = stringResource(R.string.tuner_leveler_compressor),
+                            checked = selectedTuning.getBool(levelerCompressorTag),
+                            onChecked = { if (!levelerLocked) controller.updateTuningParam(selectedTuning.name, levelerCompressorTag, it.toString()) },
+                            enabled = !levelerLocked
                         )
-                        HorizontalDivider()
+                    }
+
+                    // Card 1b: Volume Modeler & Limiter (split out of the leveler card)
+                    ExpressiveTunerCard {
+                        Text(
+                            text = stringResource(R.string.volume_modeler_limiter_title),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                         BoolParamRow(
                             label = "Volume Modeler",
                             checked = selectedProfile.getBool("volume-modeler-enable"),
                             onChecked = { controller.updateProfileParam(selectedProfile.id, "volume-modeler-enable", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Volume Modeler Calibration",
                             rawValue = selectedTuning.getInt("volume-modeler-calibration"),
                             minRaw = if (controller.expertModeUnlocked) -320 else -192,
@@ -829,23 +840,23 @@ fun TunerScreen(controller: DaxTuneController) {
                             unit = ParamUnit.SIXTEENTH_DB,
                             onChanged = { controller.updateTuningParam(selectedTuning.name, "volume-modeler-calibration", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Volmax Boost",
                             rawValue = ep.getInt("volmax-boost"),
                             minRaw = 0,
-                            maxRaw = if (controller.expertModeUnlocked) vmbSpec.hardMax else vmbSpec.standardMax,
+                            maxRaw = if (controller.expertModeUnlocked) (vmbSpec?.hardMax ?: 192) else (vmbSpec?.standardMax ?: 96),
                             unit = ParamUnit.SIXTEENTH_DB,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "volmax-boost", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Calibration Boost",
                             rawValue = ep.getInt("calibration-boost"),
                             minRaw = 0,
-                            maxRaw = if (controller.expertModeUnlocked) calSpec.hardMax else calSpec.standardMax,
+                            maxRaw = if (controller.expertModeUnlocked) (calSpec?.hardMax ?: 192) else (calSpec?.standardMax ?: 96),
                             unit = ParamUnit.SIXTEENTH_DB,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "calibration-boost", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Peak Limiter Ceiling",
                             rawValue = ep.getInt("peak-value", 256),
                             minRaw = 1, maxRaw = 256, unit = ParamUnit.INTEGER,
@@ -860,13 +871,13 @@ fun TunerScreen(controller: DaxTuneController) {
                             checked = ep.getBool("dialog-enhancer-enable"),
                             onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "dialog-enhancer-enable", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Dialog Enhancer Amount",
                             rawValue = ep.getInt("dialog-enhancer-amount"),
                             minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "dialog-enhancer-amount", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Dialog Enhancer Ducking",
                             rawValue = ep.getInt("dialog-enhancer-ducking"),
                             minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
@@ -878,7 +889,7 @@ fun TunerScreen(controller: DaxTuneController) {
                             checked = selectedProfile.getBool("reverb-suppression-enable"),
                             onChecked = { controller.updateProfileParam(selectedProfile.id, "reverb-suppression-enable", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Reverb Suppression Amount",
                             rawValue = selectedProfile.getInt("reverb-suppression-amount"),
                             minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
@@ -893,25 +904,25 @@ fun TunerScreen(controller: DaxTuneController) {
                             checked = ep.getBool("hearing-protection-enable"),
                             onChecked = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "hearing-protection-enable", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "RMS Attenuation Target",
                             rawValue = ep.getInt("hearing-protection-rms-attenuation-target"),
                             minRaw = -1280, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "hearing-protection-rms-attenuation-target", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "RMS Averaging Window",
                             rawValue = ep.getInt("hearing-protection-rms-averaging-time-win-len", 1),
                             minRaw = 1, maxRaw = 30, unit = ParamUnit.INTEGER,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "hearing-protection-rms-averaging-time-win-len", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Attenuation Attack",
                             rawValue = ep.getInt("hearing-protection-attenuation-attack-time", 200),
                             minRaw = 0, maxRaw = 6000, unit = ParamUnit.MILLISECONDS,
                             onChanged = { controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, "hearing-protection-attenuation-attack-time", it.toString()) }
                         )
-                        SliderParamRow(
+                        TunerSliderParamRow(
                             label = "Attenuation Release",
                             rawValue = ep.getInt("hearing-protection-attenuation-release-time", 10),
                             minRaw = 0, maxRaw = 6000, unit = ParamUnit.MILLISECONDS,
@@ -919,29 +930,8 @@ fun TunerScreen(controller: DaxTuneController) {
                         )
                     }
 
-                    // Card 4: Sibilance Suppressor (De-Esser — safe standard DSP attenuation, no hardware risk)
-                    CollapsibleTunerCard(title = stringResource(R.string.tuner_section_sibilance_only)) {
-                        BoolParamRow(
-                            label = "Sibilance Suppressor",
-                            checked = selectedTuning.getBool("regulator-sibilance-suppress-enable"),
-                            onChecked = { controller.updateTuningParam(selectedTuning.name, "regulator-sibilance-suppress-enable", it.toString()) }
-                        )
-                        val sibL = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-left")
-                        val sibR = selectedTuning.getIntList("regulator-sibilance-suppress-amounts-right")
-                        if (sibL.size == 6 && sibR.size == 6) {
-                            sibL.forEachIndexed { idx, v ->
-                                SliderParamRow(
-                                    label = "Sibilance Band ${idx + 1} (L+R)",
-                                    rawValue = v, minRaw = -560, maxRaw = 0, unit = ParamUnit.SIXTEENTH_DB,
-                                    onChanged = { nv ->
-                                        val nextL = sibL.toMutableList().apply { this[idx] = nv }
-                                        val nextR = sibR.toMutableList().apply { this[idx] = nv }
-                                        controller.updateSibilanceAmounts(selectedTuning.name, nextL, nextR)
-                                    }
-                                )
-                            }
-                        }
-                    }
+                    // Card 4: Sibilance Suppressor (six-band L+R de-esser)
+                    SibilanceSection(controller, selectedTuning, baseTuning)
 
                     // Card 5: Media Intelligence (all 6 MI steering toggles)
                     CollapsibleTunerCard(title = stringResource(R.string.tuner_section_mi)) {
@@ -979,11 +969,83 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.REGULATOR -> {
+        TunerSection.REGULATOR -> {
                 if (controller.expertModeUnlocked && selectedTuning != null) {
+                    // Master switch stays active while locked (same rule as GEQ/
+                    // IEQ/Optimizer); the lock covers every other regulator edit.
+                    var regulatorLocked by rememberSaveable(selectedTuning.name) { mutableStateOf(false) }
+                    val regEnableTag = "regulator-enable"
+                    val regDistTag = "regulator-speaker-dist-enable"
+                    val regOverdriveTag = "regulator-overdrive"
+                    val regSlopeTag = "regulator-distortion-slope"
+                    val regTimbreTag = "regulator-timbre-preservation"
+                    val regStressTag = "regulator-stress-amount"
+                    val regWorkingPoints = remember(selectedTuning.regulatorBands) {
+                        selectedTuning.regulatorBands.map { CurvePoint(it.frequencyHz, it.thresholdHighRaw) }
+                    }
+                    val regBasePoints = remember(baseTuning?.regulatorBands) {
+                        baseTuning?.regulatorBands?.map { CurvePoint(it.frequencyHz, it.thresholdHighRaw) }.orEmpty()
+                    }
+                    val stress = remember(selectedTuning) {
+                        selectedTuning.getIntList(regStressTag)
+                    }
+                    val baseStress = remember(baseTuning) {
+                        baseTuning?.getIntList(regStressTag).orEmpty()
+                    }
+                    val regHasChanges = remember(
+                        selectedTuning,
+                        baseTuning,
+                        stress,
+                        baseStress
+                    ) {
+                        fun tuningParamChanged(tag: String, default: Int = 0): Boolean =
+                            baseTuning != null &&
+                                selectedTuning.getInt(tag, default) != baseTuning.getInt(tag, default)
+                        fun tuningBoolChanged(tag: String): Boolean =
+                            baseTuning != null &&
+                                selectedTuning.getBool(tag) != baseTuning.getBool(tag)
+                        val bandsChanged = baseTuning != null &&
+                            selectedTuning.regulatorBands.indices.any { i ->
+                                val cur = selectedTuning.regulatorBands[i]
+                                val base = baseTuning.regulatorBands.getOrNull(i)
+                                base?.thresholdHighRaw != cur.thresholdHighRaw ||
+                                    base?.thresholdLowRaw != cur.thresholdLowRaw
+                            }
+                        bandsChanged ||
+                            tuningBoolChanged(regDistTag) ||
+                            tuningParamChanged(regOverdriveTag) ||
+                            tuningParamChanged(regSlopeTag, 16) ||
+                            tuningParamChanged(regTimbreTag, 12) ||
+                            (baseStress.size == stress.size && stress.indices.any { stress[it] != baseStress[it] })
+                    }
+                    fun resetRegulatorFromBase() {
+                        if (baseTuning == null) return
+                        if (baseTuning.params.containsKey(regDistTag)) {
+                            controller.updateTuningParam(
+                                selectedTuning.name,
+                                regDistTag,
+                                baseTuning.getBool(regDistTag).toString()
+                            )
+                        }
+                        listOf(regOverdriveTag to 0, regSlopeTag to 16, regTimbreTag to 12).forEach { (tag, default) ->
+                            if (baseTuning.params.containsKey(tag)) {
+                                controller.updateTuningParam(
+                                    selectedTuning.name,
+                                    tag,
+                                    baseTuning.getInt(tag, default).toString()
+                                )
+                            }
+                        }
+                        if (baseTuning.regulatorBands.isNotEmpty()) {
+                            controller.resetRegulatorBands(selectedTuning.name)
+                        }
+                        if (baseStress.size == 4 && stress.size == 4) {
+                            controller.updateTuningIntArrayParam(selectedTuning.name, regStressTag, baseStress)
+                        }
+                    }
                     Card(
                         modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(26.dp),
+                        shape = DaxShapeTokens.card,
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f))
                     ) {
@@ -994,63 +1056,76 @@ fun TunerScreen(controller: DaxTuneController) {
                                 color = MaterialTheme.colorScheme.error,
                                 fontWeight = FontWeight.SemiBold
                             )
-                            BoolParamRow(
-                                label = "Regulator Enable (Speaker Protection)",
-                                checked = selectedTuning.getBool("regulator-enable"),
-                                onChecked = { controller.updateTuningParam(selectedTuning.name, "regulator-enable", it.toString()) }
+                            EqualizerCardHeader(
+                                title = "Regulator",
+                                checked = selectedTuning.getBool(regEnableTag),
+                                onCheckedChange = { next ->
+                                    controller.updateTuningParam(selectedTuning.name, regEnableTag, next.toString())
+                                },
+                                canReset = regHasChanges && !regulatorLocked,
+                                onReset = { resetRegulatorFromBase() },
+                                isLocked = regulatorLocked,
+                                onLockToggle = { regulatorLocked = it }
                             )
                             BoolParamRow(
                                 label = "Speaker Distortion Protection",
-                                checked = selectedTuning.getBool("regulator-speaker-dist-enable"),
-                                onChecked = { controller.updateTuningParam(selectedTuning.name, "regulator-speaker-dist-enable", it.toString()) }
+                                checked = selectedTuning.getBool(regDistTag),
+                                onChecked = { if (!regulatorLocked) controller.updateTuningParam(selectedTuning.name, regDistTag, it.toString()) },
+                                enabled = !regulatorLocked
                             )
-                            SliderParamRow(
+                            TunerSliderParamRow(
                                 label = "Regulator Overdrive",
-                                rawValue = selectedTuning.getInt("regulator-overdrive"),
+                                rawValue = selectedTuning.getInt(regOverdriveTag),
                                 minRaw = 0, maxRaw = 192, unit = ParamUnit.SIXTEENTH_DB,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "regulator-overdrive", it.toString()) }
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, regOverdriveTag, it.toString()) },
+                                enabled = !regulatorLocked
                             )
-                            SliderParamRow(
+                            TunerSliderParamRow(
                                 label = "Distortion Slope",
-                                rawValue = selectedTuning.getInt("regulator-distortion-slope", 16),
+                                rawValue = selectedTuning.getInt(regSlopeTag, 16),
                                 minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "regulator-distortion-slope", it.toString()) }
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, regSlopeTag, it.toString()) },
+                                enabled = !regulatorLocked
                             )
-                            SliderParamRow(
+                            TunerSliderParamRow(
                                 label = "Timbre Preservation",
-                                rawValue = selectedTuning.getInt("regulator-timbre-preservation", 12),
+                                rawValue = selectedTuning.getInt(regTimbreTag, 12),
                                 minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
-                                onChanged = { controller.updateTuningParam(selectedTuning.name, "regulator-timbre-preservation", it.toString()) }
+                                onChanged = { controller.updateTuningParam(selectedTuning.name, regTimbreTag, it.toString()) },
+                                enabled = !regulatorLocked
                             )
                             DspCurveCanvas(
                                 title = "Regulator Threshold High (dBFS)",
-                                workingPoints = selectedTuning.regulatorBands.map { CurvePoint(it.frequencyHz, it.thresholdHighRaw) },
-                                basePoints = baseTuning?.regulatorBands?.map { CurvePoint(it.frequencyHz, it.thresholdHighRaw) }.orEmpty(),
+                                workingPoints = regWorkingPoints,
+                                basePoints = regBasePoints,
                                 minRaw = -640,
                                 maxRaw = 0,
-                                accentColor = MaterialTheme.colorScheme.error,
+                                 accentColor = MaterialTheme.colorScheme.error,
+                                 enabled = selectedTuning.getBool(regEnableTag),
+                                 showHeader = false,
+                                 externalLocked = regulatorLocked,
                                 onPointChanged = { idx, newHigh ->
                                     val cur = selectedTuning.regulatorBands.getOrNull(idx) ?: return@DspCurveCanvas
                                     val newLow = (newHigh - 192).coerceAtLeast(-960)
                                     controller.updateRegulatorBand(selectedTuning.name, idx, newLow, newHigh, cur.isolatedBand)
                                 },
-                                onResetAll = { controller.resetRegulatorBands(selectedTuning.name) }
+                                onResetAll = if (regulatorLocked) null else ({ resetRegulatorFromBase() })
                             )
                         }
                     }
 
                     // Regulator Stress (collapsible, Expert hardware protection)
-                    val stress = selectedTuning.getIntList("regulator-stress-amount")
                     if (stress.size == 4) {
                         CollapsibleTunerCard(title = stringResource(R.string.tuner_section_stress_only)) {
                             stress.forEachIndexed { idx, v ->
-                                SliderParamRow(
+                                TunerSliderParamRow(
                                     label = "Stress Amount #${idx + 1}",
                                     rawValue = v, minRaw = 0, maxRaw = 288, unit = ParamUnit.SIXTEENTH_DB,
                                     onChanged = { nv ->
                                         val next = stress.toMutableList().apply { this[idx] = nv }
                                         controller.updateTuningIntArrayParam(selectedTuning.name, "regulator-stress-amount", next)
-                                    }
+                                    },
+                                    enabled = !regulatorLocked
                                 )
                             }
                         }
@@ -1058,27 +1133,19 @@ fun TunerScreen(controller: DaxTuneController) {
                 }
             }
 
-            TunerSection.PROPS -> {
+        TunerSection.PROPS -> {
                 DolbyPropsSection(controller = controller)
             }
-        }
-        Spacer(Modifier.height(12.dp))
     }
 }
 
 @Composable
 private fun ExpressiveTunerCard(content: @Composable ColumnScope.() -> Unit) {
-    Card(
+    DaxSectionCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        contentPadding = PaddingValues(DaxDimens.cardPadding)
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            content = content
-        )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
     }
 }
 
@@ -1090,14 +1157,11 @@ private fun CollapsibleTunerCard(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val haptics = rememberDaxHaptics()
-    var expanded by remember(title) { mutableStateOf(initiallyExpanded) }
-    Card(
+    var expanded by rememberSaveable(title, initiallyExpanded) { mutableStateOf(initiallyExpanded) }
+    DaxSectionCard(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        contentPadding = PaddingValues(horizontal = DaxDimens.cardPadding, vertical = 12.dp)
     ) {
-        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1130,66 +1194,90 @@ private fun CollapsibleTunerCard(
                     content = content
                 )
             }
-        }
     }
 }
 
 @Composable
-private fun BoolParamRow(label: String, checked: Boolean, onChecked: (Boolean) -> Unit) {
+private fun BoolParamRow(
+    label: String,
+    checked: Boolean,
+    onChecked: (Boolean) -> Unit,
+    enabled: Boolean = true
+) {
     val haptics = rememberDaxHaptics()
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = {
+                    haptics.toggle(it)
+                    onChecked(it)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
         Switch(
             checked = checked,
-            onCheckedChange = {
-                haptics.toggle(it)
-                onChecked(it)
-            }
+            onCheckedChange = null,
+            enabled = enabled
         )
     }
 }
 
+/**
+ * Thin unit-aware wrapper over the shared [DaxSliderRow]: formats the raw
+ * value once here (dB/dBFS/Hz/kHz/ms/oct/dB/oct) and forwards the raw range,
+ * step, bipolar flag and enabled state. Values advance by one raw tick
+ * (1/16 dB for dB units); the shared row selects discrete or continuous motion.
+ * [ParamUnit.DB_PER_OCTAVE] is plain integer dB/oct (registry range
+ * [-3, 0] dB/oct, no 1/16 scaling).
+ *
+ * dBFS is a UI-only display variant of [ParamUnit.SIXTEENTH_DB]: pass
+ * [dbFs] = true to swap the " dB" suffix for " dBFS" (leveler targets).
+ * No core-model enum entry is needed.
+ */
 @Composable
-private fun SliderParamRow(
+private fun TunerSliderParamRow(
     label: String,
     rawValue: Int,
     minRaw: Int,
     maxRaw: Int,
     unit: ParamUnit,
-    onChanged: (Int) -> Unit
+    onChanged: (Int) -> Unit,
+    enabled: Boolean = true,
+    dbFs: Boolean = false
 ) {
     val formatted = when (unit) {
-        ParamUnit.SIXTEENTH_DB -> DaxScale.formatDb(rawValue)
-        ParamUnit.HERTZ -> "$rawValue Hz"
+        ParamUnit.SIXTEENTH_DB -> if (dbFs) {
+            DaxScale.formatDb(rawValue).replace(" dB", " dBFS")
+        } else {
+            DaxScale.formatDb(rawValue)
+        }
+        ParamUnit.HERTZ -> if (rawValue >= 1000) {
+            val khz = rawValue / 1000f
+            if (khz == khz.toInt().toFloat()) "${khz.toInt()} kHz"
+            else "${"%.1f".format(java.util.Locale.US, khz)} kHz"
+        } else "$rawValue Hz"
         ParamUnit.SIXTEENTH_OCTAVE -> "${"%.2f".format(java.util.Locale.US, rawValue / 16f)} oct"
         ParamUnit.DB_PER_OCTAVE -> "$rawValue dB/oct"
         ParamUnit.MILLISECONDS -> "$rawValue ms"
         ParamUnit.DEGREES -> "$rawValue°"
         else -> rawValue.toString()
     }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = label, style = MaterialTheme.typography.bodySmall)
-            Text(
-                text = formatted,
-                style = MaterialTheme.typography.labelMedium,
-                fontFamily = FontFamily.Monospace
-            )
-        }
-        val spanInt = maxRaw - minRaw
-        val autoSteps = if (spanInt in 2..16) spanInt - 1 else 0
-        ExpressiveSlider(
-            value = rawValue.coerceIn(minRaw, maxRaw).toFloat(),
-            onValueChange = { onChanged(it.roundToInt()) },
-            valueRange = minRaw.toFloat()..maxRaw.toFloat(),
-            steps = autoSteps
-        )
-    }
+    DaxSliderRow(
+        label = label,
+        valueText = formatted,
+        value = rawValue,
+        minRaw = minRaw,
+        maxRaw = maxRaw,
+        stepRaw = 1,
+        enabled = enabled,
+        bipolar = (minRaw < 0 && maxRaw > 0),
+        onChanged = onChanged
+    )
 }

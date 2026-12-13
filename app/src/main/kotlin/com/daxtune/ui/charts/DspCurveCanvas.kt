@@ -35,6 +35,7 @@ import com.daxtune.ui.components.ExpressiveButtonStyle
 import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,14 +56,19 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.DaxScale
+import com.daxtune.ui.theme.DaxTextStyles
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
@@ -90,6 +97,7 @@ fun DspCurveCanvas(
     maxRaw: Int,
     stepRaw: Int = 8,
     accentColor: Color = MaterialTheme.colorScheme.primary,
+    enabled: Boolean = true,
     onPointChanged: (index: Int, newRaw: Int) -> Unit,
     onResetAll: (() -> Unit)? = null,
     showHeader: Boolean = true,
@@ -99,6 +107,9 @@ fun DspCurveCanvas(
     if (workingPoints.isEmpty()) return
 
     val haptics = rememberDaxHaptics()
+    val textMeasurer = rememberTextMeasurer()
+    // Animated enabled mix kept as a State so Canvas reads it in draw only.
+    val activeMixState: State<Float> = rememberChartEnabledMixState(enabled, "dspCurveEnabledMix")
     var selectedIndex by remember(workingPoints.size) { mutableIntStateOf(0) }
     var internalLocked by remember { mutableStateOf(false) }
     val isLocked = externalLocked ?: internalLocked
@@ -107,20 +118,23 @@ fun DspCurveCanvas(
     val selectedPoint = workingPoints[safeIndex]
     val baseSelectedPoint = basePoints.getOrNull(safeIndex)
 
-    // Spring-animated node glow & size while actively dragging a point
-    val activeNodeScale by animateFloatAsState(
+    // Spring-animated node glow & size while actively dragging a point.
+    // State kept un-dereferenced: read inside Canvas draw so slider/chips
+    // do not recompose every animation frame.
+    val activeNodeScaleState: State<Float> = animateFloatAsState(
         targetValue = if (isDraggingNode) 1.38f else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
         label = "curveNodeSpring"
     )
     // Spring-gliding highlight pill when switching between frequency bands
-    val animatedSelIndex by animateFloatAsState(
+    val animatedSelIndexState: State<Float> = animateFloatAsState(
         targetValue = safeIndex.toFloat(),
         animationSpec = spring(dampingRatio = 0.72f, stiffness = 460f),
         label = "curveBandPillSpring"
     )
-    // Spring-animated band heights so tapping -0.5/+0.5 dB, sliding, or Reset makes the curve dance smoothly
-    val animatedRawValues = workingPoints.mapIndexed { idx, pt ->
+    // Spring-animated band heights so tapping -0.5/+0.5 dB, sliding, or Reset makes the curve dance smoothly.
+    // States (not .value) so only the Canvas draw phase repaints per frame.
+    val animatedRawValueStates: List<State<Float>> = workingPoints.mapIndexed { idx, pt ->
         animateFloatAsState(
             targetValue = pt.rawValue.toFloat(),
             animationSpec = spring(
@@ -128,7 +142,7 @@ fun DspCurveCanvas(
                 stiffness = if (isDraggingNode && idx == safeIndex) 750f else 500f
             ),
             label = "curveBandY_$idx"
-        ).value
+        )
     }
 
     // Keep latest lambdas/state without restarting pointerInput mid-drag!
@@ -143,39 +157,31 @@ fun DspCurveCanvas(
     val density = LocalDensity.current
     val hitRadiusPx = with(density) { 28.dp.toPx() }
     val dragSlopPx = with(density) { 8.dp.toPx() }
-
-    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
-    val zeroLineColor = accentColor.copy(alpha = 0.65f)
-    val baseLineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-    val chartBgColor = MaterialTheme.colorScheme.surfaceContainerLowest
-    val borderColor = accentColor.copy(alpha = if (isLocked) 0.25f else 0.58f)
-    val surfaceColor = MaterialTheme.colorScheme.surface
-
-    fun indexToX(idx: Int, count: Int, width: Float): Float {
-        val pad = 22f
-        if (count <= 1) return width / 2f
-        return pad + (idx.toFloat() / (count - 1).toFloat()) * (width - pad * 2f)
+    val topPadPx = with(density) { 18.dp.toPx() }
+    val leftPadPx = with(density) { DaxChartTokens.PlotLeftWithYAxis.toPx() }
+    val rightPadPx = with(density) { 14.dp.toPx() }
+    val bandInsetPx = with(density) { 10.dp.toPx() }
+    val bottomPadPx = with(density) { DaxChartTokens.PlotBottomWithXAxis.toPx() }
+    val onSurfaceVariant = MaterialTheme.colorScheme.onSurfaceVariant
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    // Non-canvas UI (chips) uses the static enabled color; animated visuals
+    // inside Canvas read activeMixState.value in draw to avoid recomposing them.
+    val staticEnabledAccent = if (enabled) accentColor else onSurfaceVariant
+    val axisLabelStyle = rememberChartAxisLabelStyle()
+    // Keep a zero tick for asymmetric bipolar ranges such as IEQ's -12..+16 dB.
+    val axisLevels = remember(minRaw, maxRaw) {
+        when {
+            minRaw < 0 && maxRaw > 0 -> listOf(
+                maxRaw.toFloat(), maxRaw / 2f, 0f, minRaw / 2f, minRaw.toFloat()
+            )
+            maxRaw == 0 -> listOf(
+                0f, minRaw / 4f, minRaw / 2f, minRaw * 3f / 4f, minRaw.toFloat()
+            )
+            else -> listOf(0, 1, 2, 3, 4).map { step ->
+                maxRaw - ((maxRaw - minRaw) * step / 4f)
+            }
+        }
     }
-
-    fun rawToYFloat(raw: Float, minR: Int, maxR: Int, height: Float): Float {
-        val pad = 22f
-        val span = (maxR - minR).coerceAtLeast(16)
-        val norm = ((raw - minR) / span.toFloat()).coerceIn(0f, 1f)
-        return height - pad - norm * (height - pad * 2f)
-    }
-
-    fun rawToY(raw: Int, minR: Int, maxR: Int, height: Float): Float =
-        rawToYFloat(raw.toFloat(), minR, maxR, height)
-
-    fun yToRaw(y: Float, minR: Int, maxR: Int, stepR: Int, height: Float): Int {
-        val pad = 22f
-        val span = (maxR - minR).coerceAtLeast(16)
-        val norm = (1f - ((y - pad) / (height - pad * 2f))).coerceIn(0f, 1f)
-        val raw = (minR + norm * span).roundToInt()
-        val snapped = (raw.toFloat() / stepR).roundToInt() * stepR
-        return snapped.coerceIn(minR, maxR)
-    }
-
     fun formatFreq(hz: Int): String = if (hz >= 1000) {
         val khz = hz / 1000f
         if (khz == khz.toInt().toFloat()) "${khz.toInt()}k" else "${"%.1f".format(java.util.Locale.US, khz)}k"
@@ -183,15 +189,95 @@ fun DspCurveCanvas(
         "$hz"
     }
 
+    val frequencies = workingPoints.map { it.frequencyHz }
+    val freqLabelLayouts = remember(textMeasurer, axisLabelStyle, frequencies) {
+        if (frequencies.size >= 5) {
+            listOf(
+                0,
+                frequencies.lastIndex / 4,
+                frequencies.lastIndex / 2,
+                (frequencies.lastIndex * 3) / 4,
+                frequencies.lastIndex
+            ).map { idx ->
+                idx to textMeasurer.measure(text = formatFreq(frequencies[idx]), style = axisLabelStyle)
+            }
+        } else {
+            frequencies.indices.map { idx ->
+                idx to textMeasurer.measure(text = formatFreq(frequencies[idx]), style = axisLabelStyle)
+            }
+        }
+    }
+    val axisLabelLayouts = remember(textMeasurer, axisLabelStyle, axisLevels) {
+        axisLevels.map { raw ->
+            val db = raw / 16f
+            val label = when {
+                abs(db) < 0.01f -> "0"
+                db > 0f -> "+${db.roundToInt()}"
+                else -> "${db.roundToInt()}"
+            }
+            raw to textMeasurer.measure(text = label, style = axisLabelStyle)
+        }
+    }
+
+    val gridColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+    val zeroLineColor = onSurfaceVariant.copy(alpha = 0.45f)
+    val chartBgColor = MaterialTheme.colorScheme.surfaceContainerLowest
+    val surfaceBg = chartBgColor
+
+    fun bandIndexToX(idx: Float, count: Int, width: Float): Float {
+        val bandLeft = leftPadPx + bandInsetPx
+        val bandRight = width - rightPadPx - bandInsetPx
+        if (count <= 1) return (bandLeft + bandRight) / 2f
+        val bandW = (bandRight - bandLeft).coerceAtLeast(1f)
+        // Keep spring overshoot inside the same inset range as the band nodes.
+        val fraction = (idx / (count - 1).toFloat()).coerceIn(0f, 1f)
+        return bandLeft + fraction * bandW
+    }
+
+    fun indexToX(idx: Int, count: Int, width: Float): Float =
+        bandIndexToX(idx.toFloat(), count, width)
+
+    fun rawToYFloat(raw: Float, minR: Int, maxR: Int, height: Float): Float {
+        val plotTop = topPadPx
+        val plotBottom = height - bottomPadPx
+        val span = (maxR - minR).coerceAtLeast(16)
+        val norm = ((raw - minR) / span.toFloat()).coerceIn(0f, 1f)
+        val plotH = (plotBottom - plotTop).coerceAtLeast(1f)
+        return plotBottom - norm * plotH
+    }
+
+    fun rawToY(raw: Int, minR: Int, maxR: Int, height: Float): Float =
+        rawToYFloat(raw.toFloat(), minR, maxR, height)
+
+    fun yToRaw(y: Float, minR: Int, maxR: Int, stepR: Int, height: Float): Int {
+        val plotTop = topPadPx
+        val plotBottom = height - bottomPadPx
+        val span = (maxR - minR).coerceAtLeast(16)
+        val plotH = (plotBottom - plotTop).coerceAtLeast(1f)
+        val norm = (1f - ((y - plotTop) / plotH)).coerceIn(0f, 1f)
+        val raw = (minR + norm * span).roundToInt()
+        val snapped = (raw.toFloat() / stepR).roundToInt() * stepR
+        return snapped.coerceIn(minR, maxR)
+    }
+
     val hasAnyChanges = remember(workingPoints, basePoints) {
         workingPoints.indices.any { i -> basePoints.getOrNull(i)?.rawValue != workingPoints[i].rawValue }
+    }
+
+    val basePath = remember { Path() }
+    val linePath = remember { Path() }
+    val fillPath = remember { Path() }
+    val baseDash = remember(density) {
+        with(density) {
+            PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()), 0f)
+        }
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
         if (showHeader) {
             EqualizerCardHeader(
                 title = title,
-                canReset = hasAnyChanges,
+                canReset = hasAnyChanges && !isLocked,
                 onReset = onResetAll,
                 isLocked = isLocked,
                 onLockToggle = { internalLocked = it },
@@ -199,18 +285,15 @@ fun DspCurveCanvas(
             )
         }
 
-        // Framed Rounded Chart Surface
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            color = chartBgColor,
-            border = BorderStroke(1.5.dp, borderColor)
+        DaxChartSurface(
+            isLocked = isLocked,
+            modifier = Modifier.fillMaxWidth()
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(215.dp)
-                    .clip(RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(DaxChartTokens.CornerRadius))
                     // Stable key (point count ONLY!) so dragging NEVER cancels the gesture coroutine!
                     .pointerInput(workingPoints.size) {
                         awaitEachGesture {
@@ -296,152 +379,189 @@ fun DspCurveCanvas(
                             }
                         }
                     }
-            ) {
+                    .drawWithCache {
+                        val plotBottomPx = (size.height - bottomPadPx).coerceAtLeast(topPadPx + 1f)
+                        val activeFillBrush = Brush.verticalGradient(
+                            colors = listOf(accentColor.copy(alpha = 0.28f), accentColor.copy(alpha = 0.03f)),
+                            startY = topPadPx,
+                            endY = plotBottomPx
+                        )
+                        val disabledFillBrush = Brush.verticalGradient(
+                            colors = listOf(onSurfaceVariant.copy(alpha = 0.28f), onSurfaceVariant.copy(alpha = 0.03f)),
+                            startY = topPadPx,
+                            endY = plotBottomPx
+                        )
+                        onDrawBehind {
                 val w = size.width
                 val h = size.height
                 val count = workingPoints.size
+                val plotLeft = leftPadPx
+                val plotRight = w - rightPadPx
+                val plotTop = topPadPx
+                val plotBottom = h - bottomPadPx
+                val bandLeft = plotLeft + bandInsetPx
+                val bandRight = plotRight - bandInsetPx
+                val bandW = (bandRight - bandLeft).coerceAtLeast(1f)
+                val plotH = (plotBottom - plotTop).coerceAtLeast(1f)
 
-                for (c in 1 until 6) {
-                    val x = w * c / 6f
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), strokeWidth = 1f)
-                }
+                // Read animated states in draw only (no composition reads).
+                val activeMix = activeMixState.value
+                val contentAlpha = 0.45f + (1f - 0.45f) * activeMix
+                val effectiveAccent = lerpColor(onSurfaceVariant, accentColor, activeMix)
+                val animatedSelIndex = animatedSelIndexState.value
+                val activeNodeScale = activeNodeScaleState.value
+                val baseLineColor = onSurfaceVariant.copy(alpha = 0.45f * contentAlpha)
 
-                var tick = (minRaw / 96) * 96
-                while (tick <= maxRaw) {
-                    if (tick in minRaw..maxRaw) {
-                        val y = rawToY(tick, minRaw, maxRaw, h)
-                        val isZero = tick == 0
+                clipRect(left = plotLeft, top = plotTop, right = plotRight, bottom = plotBottom) {
+                    // Horizontal dB grid lines.
+                    axisLevels.forEach { raw ->
+                        val y = rawToYFloat(raw, minRaw, maxRaw, h)
                         drawLine(
-                            color = if (isZero) zeroLineColor else gridColor,
-                            start = Offset(0f, y),
-                            end = Offset(w, y),
-                            strokeWidth = if (isZero) 2.5f else 1f
+                            color = if (raw == 0f) zeroLineColor else gridColor,
+                            start = Offset(plotLeft, y),
+                            end = Offset(plotRight, y),
+                            strokeWidth = if (raw == 0f) 1.dp.toPx() else 0.5.dp.toPx()
                         )
                     }
-                    tick += 96
-                }
 
-                // Vertical pill highlight behind selected band (glides smoothly with spring physics!)
-                val selX = if (count <= 1) w / 2f else 22f + (animatedSelIndex / (count - 1).toFloat()) * (w - 44f)
-                val pillWidth = ((w - 44f) / count.coerceAtLeast(1)).coerceIn(26f, 44f)
-                drawRoundRect(
-                    color = accentColor.copy(alpha = 0.15f),
-                    topLeft = Offset(selX - pillWidth / 2f, 6f),
-                    size = Size(pillWidth, h - 12f),
-                    cornerRadius = CornerRadius(pillWidth / 2f, pillWidth / 2f)
-                )
-
-                // Base (Stock / Mod) dashed reference curve
-                if (basePoints.size >= 2) {
-                    val basePath = Path()
-                    basePoints.forEachIndexed { idx, pt ->
-                        val x = indexToX(idx, basePoints.size, w)
-                        val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
-                        if (idx == 0) basePath.moveTo(x, y) else {
-                            val px = indexToX(idx - 1, basePoints.size, w)
-                            val py = rawToY(basePoints[idx - 1].rawValue, minRaw, maxRaw, h)
-                            val midX = (px + x) / 2f
-                            basePath.cubicTo(midX, py, midX, y, x, y)
-                        }
-                    }
-                    drawPath(
-                        path = basePath,
-                        color = baseLineColor,
-                        style = Stroke(
-                            width = 2.5f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-                        )
-                    )
-                }
-
-                // Active smooth curve + soft vertical gradient fill (driven by spring-animated Y!)
-                if (count >= 2) {
-                    val linePath = Path()
-                    val fillPath = Path()
-                    val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
-                    workingPoints.indices.forEach { idx ->
+                    // Vertical grid at the same five label indices.
+                    freqLabelLayouts.forEach { (idx, _) ->
                         val x = indexToX(idx, count, w)
-                        val y = rawToYFloat(animatedRawValues[idx], minRaw, maxRaw, h)
-                        if (idx == 0) {
-                            linePath.moveTo(x, y)
-                            fillPath.moveTo(x, zeroY)
-                            fillPath.lineTo(x, y)
-                        } else {
-                            val px = indexToX(idx - 1, count, w)
-                            val py = rawToYFloat(animatedRawValues[idx - 1], minRaw, maxRaw, h)
-                            val midX = (px + x) / 2f
-                            linePath.cubicTo(midX, py, midX, y, x, y)
-                            fillPath.cubicTo(midX, py, midX, y, x, y)
-                        }
-                        if (idx == workingPoints.lastIndex) {
-                            fillPath.lineTo(x, zeroY)
-                            fillPath.close()
-                        }
+                        drawLine(gridColor, Offset(x, plotTop), Offset(x, plotBottom), strokeWidth = 0.5.dp.toPx())
                     }
-                    drawPath(
-                        path = fillPath,
-                        brush = Brush.verticalGradient(
-                            colors = listOf(accentColor.copy(alpha = 0.28f), accentColor.copy(alpha = 0.03f))
+
+                    // Vertical pill highlight behind selected band (glides smoothly with spring physics!)
+                    val selX = bandIndexToX(animatedSelIndex, count, w)
+                    val pillWidth = (bandW / count.coerceAtLeast(1)).coerceIn(12.dp.toPx(), 18.dp.toPx())
+                    drawRoundRect(
+                        color = effectiveAccent.copy(alpha = 0.15f * contentAlpha),
+                        topLeft = Offset(selX - pillWidth / 2f, plotTop + 2.dp.toPx()),
+                        size = Size(pillWidth, plotH - 4.dp.toPx()),
+                        cornerRadius = CornerRadius(pillWidth / 2f, pillWidth / 2f)
+                    )
+
+                    // Base (Stock / Mod) dashed reference curve
+                    if (basePoints.size >= 2) {
+                        basePath.rewind()
+                        basePoints.forEachIndexed { idx, pt ->
+                            val x = indexToX(idx, basePoints.size, w)
+                            val y = rawToY(pt.rawValue, minRaw, maxRaw, h)
+                            if (idx == 0) basePath.moveTo(x, y) else {
+                                val px = indexToX(idx - 1, basePoints.size, w)
+                                val py = rawToY(basePoints[idx - 1].rawValue, minRaw, maxRaw, h)
+                                val midX = (px + x) / 2f
+                                basePath.cubicTo(midX, py, midX, y, x, y)
+                            }
+                        }
+                        drawPath(
+                            path = basePath,
+                            color = baseLineColor,
+                            style = Stroke(
+                                width = 1.dp.toPx(),
+                                pathEffect = baseDash
+                            )
                         )
-                    )
-                    drawPath(
-                        path = linePath,
-                        color = accentColor,
-                        style = Stroke(width = 5f, cap = StrokeCap.Round)
-                    )
+                    }
+
+                    // Active smooth curve + soft vertical gradient fill (driven by spring-animated Y!)
+                    if (count >= 2) {
+                        linePath.rewind()
+                        fillPath.rewind()
+                        val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
+                        workingPoints.indices.forEach { idx ->
+                            val x = indexToX(idx, count, w)
+                            val y = rawToYFloat(animatedRawValueStates[idx].value, minRaw, maxRaw, h)
+                            if (idx == 0) {
+                                linePath.moveTo(x, y)
+                                fillPath.moveTo(x, zeroY)
+                                fillPath.lineTo(x, y)
+                            } else {
+                                val px = indexToX(idx - 1, count, w)
+                                val py = rawToYFloat(animatedRawValueStates[idx - 1].value, minRaw, maxRaw, h)
+                                val midX = (px + x) / 2f
+                                linePath.cubicTo(midX, py, midX, y, x, y)
+                                fillPath.cubicTo(midX, py, midX, y, x, y)
+                            }
+                            if (idx == workingPoints.lastIndex) {
+                                fillPath.lineTo(x, zeroY)
+                                fillPath.close()
+                            }
+                        }
+                        drawPath(
+                            path = fillPath,
+                            brush = disabledFillBrush,
+                            alpha = contentAlpha * (1f - activeMix)
+                        )
+                        drawPath(
+                            path = fillPath,
+                            brush = activeFillBrush,
+                            alpha = contentAlpha * activeMix
+                        )
+                        drawPath(
+                            path = linePath,
+                            color = effectiveAccent.copy(alpha = contentAlpha),
+                            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round)
+                        )
+                    }
                 }
 
-                // Band nodes
-                workingPoints.forEachIndexed { idx, pt ->
+                // Band nodes: non-selected points are solid 3dp dots with an
+                // opaque surfaceBg mask; selected/drag nodes use the shared
+                // helper (radius scaled by activeNodeScale for drag growth).
+                workingPoints.indices.forEach { idx ->
                     val x = indexToX(idx, count, w)
-                    val y = rawToYFloat(animatedRawValues[idx], minRaw, maxRaw, h)
+                    val y = rawToYFloat(animatedRawValueStates[idx].value, minRaw, maxRaw, h)
                     val isSelected = idx == safeIndex
-                    val modified = basePoints.getOrNull(idx)?.rawValue != pt.rawValue
                     when {
-                        isSelected -> {
-                            drawCircle(color = accentColor.copy(alpha = 0.25f), radius = 19f * activeNodeScale, center = Offset(x, y))
-                            drawCircle(color = surfaceColor, radius = 10.5f * activeNodeScale, center = Offset(x, y))
-                            drawCircle(color = accentColor, radius = 10.5f * activeNodeScale, center = Offset(x, y), style = Stroke(width = 4f))
-                        }
-                        modified -> {
-                            drawCircle(color = surfaceColor, radius = 7.5f, center = Offset(x, y))
-                            drawCircle(color = accentColor, radius = 7.5f, center = Offset(x, y), style = Stroke(width = 3f))
-                        }
+                        isSelected -> drawDaxChartNode(
+                            center = Offset(x, y),
+                            fillColor = effectiveAccent,
+                            surfaceBg = surfaceBg,
+                            contentColor = onPrimary,
+                            radiusPx = 7.dp.toPx() * activeNodeScale,
+                            isSelected = true,
+                            isDragging = isDraggingNode,
+                            alpha = contentAlpha
+                        )
                         else -> {
-                            drawCircle(color = accentColor.copy(alpha = 0.78f), radius = 5.5f, center = Offset(x, y))
+                            drawCircle(
+                                color = surfaceBg,
+                                radius = 3.dp.toPx() + 1.dp.toPx(),
+                                center = Offset(x, y)
+                            )
+                            drawCircle(
+                                color = effectiveAccent.copy(alpha = contentAlpha),
+                                radius = 3.dp.toPx(),
+                                center = Offset(x, y)
+                            )
                         }
                     }
                 }
-            }
-        }
 
-        // Aligned frequency axis labels
-        val labelIndices = remember(workingPoints.size) {
-            if (workingPoints.size >= 5) {
-                listOf(
-                    0,
-                    workingPoints.lastIndex / 4,
-                    workingPoints.lastIndex / 2,
-                    (workingPoints.lastIndex * 3) / 4,
-                    workingPoints.lastIndex
-                )
-            } else {
-                workingPoints.indices.toList()
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            labelIndices.forEach { idx ->
-                Text(
-                    text = formatFreq(workingPoints[idx].frequencyHz),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+                // Left db axis labels (not dimmed with the curve content).
+                axisLabelLayouts.forEach { (raw, layout) ->
+                    val y = rawToYFloat(raw, minRaw, maxRaw, h)
+                    val labelY = (y - layout.size.height / 2f).coerceIn(
+                        0f, (h - layout.size.height).coerceAtLeast(0f)
+                    )
+                    drawText(layout, topLeft = Offset(8.dp.toPx(), labelY))
+                }
+
+                // Frequency labels inside Canvas at exact indexToX positions.
+                freqLabelLayouts.forEach { (idx, layout) ->
+                    val x = indexToX(idx, count, w)
+                    val labelX = (x - layout.size.width / 2f).coerceIn(
+                        0f, (w - layout.size.width).coerceAtLeast(0f)
+                    )
+                    drawText(
+                        layout,
+                        topLeft = Offset(labelX, h - bottomPadPx + 3.dp.toPx())
+                    )
+                }
+                        }
+                    },
+                onDraw = {}
+            )
         }
 
         // Selected band readout
@@ -460,9 +580,10 @@ fun DspCurveCanvas(
             val baseStr = baseSelectedPoint?.let { "  (${DaxScale.formatDb(it.rawValue)})" }.orEmpty()
             Text(
                 text = "${formatFreq(selectedPoint.frequencyHz)} Hz · ${DaxScale.formatDb(selectedPoint.rawValue)}$baseStr",
-                style = MaterialTheme.typography.bodyMedium,
-                fontFamily = FontFamily.Monospace,
-                fontWeight = FontWeight.SemiBold
+                style = DaxTextStyles.monoLabelLargeSemiBold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
 
@@ -488,7 +609,7 @@ fun DspCurveCanvas(
             ExpressiveActionButtonGroup(
                 items = listOf(
                     ExpressiveActionItem(
-                        label = "-0.5 dB",
+                        label = DaxScale.formatDb(-stepRaw),
                         style = ExpressiveButtonStyle.OUTLINED,
                         enabled = !isLocked,
                         onClick = {
@@ -496,7 +617,7 @@ fun DspCurveCanvas(
                         }
                     ),
                     ExpressiveActionItem(
-                        label = "+0.5 dB",
+                        label = DaxScale.formatDb(stepRaw),
                         style = ExpressiveButtonStyle.OUTLINED,
                         enabled = !isLocked,
                         onClick = {
@@ -518,7 +639,7 @@ fun DspCurveCanvas(
                     enabled = !isLocked,
                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                 ) {
-                    Text("Reset", style = MaterialTheme.typography.labelMedium)
+                    Text(stringResource(R.string.ov_reset_short), style = MaterialTheme.typography.labelMedium)
                 }
             }
         }
@@ -540,13 +661,12 @@ fun DspCurveCanvas(
                     },
                     shape = RoundedCornerShape(50),
                     colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = accentColor.copy(alpha = 0.25f)
+                        selectedContainerColor = staticEnabledAccent.copy(alpha = 0.25f)
                     ),
                     label = {
                         Text(
                             text = "${formatFreq(pt.frequencyHz)}${if (isMod) "•" else ""}",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace
+                            style = DaxTextStyles.monoLabelSmall
                         )
                     }
                 )
@@ -580,6 +700,8 @@ fun EqualizerCardHeader(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Row(

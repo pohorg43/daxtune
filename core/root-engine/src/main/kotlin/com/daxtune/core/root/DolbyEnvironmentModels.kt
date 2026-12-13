@@ -47,7 +47,9 @@ data class DolbyDeviceEnvironment(
     val xmlToolVersion: String = "",
     val oemPropVersion: String = "",
     val customBinaryModId: String = "",
-    val activeTuningsByPort: Map<String, String> = emptyMap()
+    val activeTuningsByPort: Map<String, String> = emptyMap(),
+    val quarantinedModuleId: String = "",
+    val quarantinedOriginalPath: String = ""
 )
 
 data class LiveApplyResult(

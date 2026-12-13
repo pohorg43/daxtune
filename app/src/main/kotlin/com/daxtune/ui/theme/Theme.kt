@@ -1,7 +1,12 @@
 package com.daxtune.ui.theme
 
-import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Color as AndroidColor
 import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialExpressiveTheme
@@ -11,11 +16,10 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
-import androidx.core.view.WindowCompat
 
 enum class ThemeMode { SYSTEM, DARK, LIGHT }
 
@@ -34,6 +38,7 @@ private val ExpressiveDarkColors = darkColorScheme(
     surfaceContainerLow = Color(0xFF171A22),
     surfaceContainer = Color(0xFF1C1F29),
     surfaceContainerHigh = Color(0xFF252936),
+    surfaceContainerHighest = Color(0xFF323646),
     outlineVariant = Color(0xFF3E4455)
 )
 
@@ -52,6 +57,7 @@ private val ExpressiveLightColors = lightColorScheme(
     surfaceContainerLow = Color(0xFFEBEEF8),
     surfaceContainer = Color(0xFFE3E7F4),
     surfaceContainerHigh = Color(0xFFDCE1F0),
+    surfaceContainerHighest = Color(0xFFCED2E3),
     outlineVariant = Color(0xFFBFC4D6)
 )
 
@@ -68,6 +74,22 @@ fun DaxTuneTheme(
         ThemeMode.DARK -> true
         ThemeMode.LIGHT -> false
     }
+    val activity = remember(context) { context.findComponentActivity() }
+    DisposableEffect(activity, darkTheme) {
+        activity?.enableEdgeToEdge(
+            statusBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            },
+            navigationBarStyle = if (darkTheme) {
+                SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+            } else {
+                SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+            }
+        )
+        onDispose { }
+    }
     val colorScheme = when {
         useDynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
             if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
@@ -76,20 +98,17 @@ fun DaxTuneTheme(
         else -> ExpressiveLightColors
     }
 
-    // Keep system status bar & navigation bar icons crisp in both Light and Dark themes
-    val view = LocalView.current
-    if (!view.isInEditMode) {
-        SideEffect {
-            val window = (view.context as? Activity)?.window ?: return@SideEffect
-            val insetsController = WindowCompat.getInsetsController(window, view)
-            insetsController.isAppearanceLightStatusBars = !darkTheme
-            insetsController.isAppearanceLightNavigationBars = !darkTheme
-        }
-    }
-
     MaterialExpressiveTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),
+        shapes = DaxShapes,
+        typography = DaxTypography,
         content = content
     )
+}
+
+private tailrec fun Context.findComponentActivity(): ComponentActivity? = when (this) {
+    is ComponentActivity -> this
+    is ContextWrapper -> baseContext?.findComponentActivity()
+    else -> null
 }

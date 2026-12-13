@@ -12,7 +12,7 @@ data class DaxFormatVersion(
     override fun toString(): String = "$major.$minor.$maintenance"
 }
 
-data class EqBand(
+value class EqBand(
     val frequencyHz: Int,
     /** Raw 1/16 dB value. */
     val gainRaw: Int

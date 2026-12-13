@@ -20,6 +20,10 @@ object DolbyRootOperations {
     const val LAST_COMMIT_SHA_FILE = "$MODULE_DIR/.last_commit_sha256"
     const val LAST_COMMIT_BOOT_ID_FILE = "$MODULE_DIR/.last_commit_boot_id"
     const val SYSTEM_PROP_FILE = "$MODULE_DIR/system.prop"
+    const val SAVED_USER_PATCH_FILE = "$MODULE_DIR/user_patch.json"
+    const val QUARANTINE_DIR = "$MODULE_DIR/quarantine"
+    const val QUARANTINE_MANIFEST_FILE = "$QUARANTINE_DIR/manifest.txt"
+    const val QUARANTINE_STASH_FILE = "$QUARANTINE_DIR/stashed.xml"
 
     private val xmlSearchDirs = listOf(
         "/odm/etc/dolby",
@@ -29,7 +33,11 @@ object DolbyRootOperations {
         "/system/etc/dolby"
     )
 
-    fun probeEnvironment(backupDir: File, liveDapVersion: String = ""): DolbyDeviceEnvironment {
+    fun probeEnvironment(
+        backupDir: File,
+        liveDapVersion: String = "",
+        liveDeviceIdsByPort: Map<String, String> = emptyMap()
+    ): DolbyDeviceEnvironment {
         val uid = Os.getuid()
         val pid = Process.myPid()
         val selinux = runCatching {
@@ -45,7 +53,7 @@ object DolbyRootOperations {
 
         val dbFile = File(SQLITE_DB_PATH)
         val dbSizeKb = if (dbFile.exists()) dbFile.length() / 1024L else 0L
-        val dbMeta = readSqliteMetadata(dbFile)
+        val dbMeta = readSqliteMetadata(dbFile, liveDeviceIdsByPort)
 
         val (xmlFmtParsed, xmlToolVersion) = readXmlHeaderVersions(activeXmlPath)
         val xmlFormatVersion = xmlFmtParsed.ifBlank { dbMeta.xmlVersion }
@@ -76,6 +84,7 @@ object DolbyRootOperations {
 
         val goldenExists = File(backupDir, "golden_metadata.txt").exists()
         val moduleInstalled = File("$MODULE_DIR/module.prop").exists() && !File("$MODULE_DIR/disable").exists()
+        val (quarModId, quarOrigPath) = readQuarantineInfo()
 
         return DolbyDeviceEnvironment(
             rootUid = uid,
@@ -98,23 +107,39 @@ object DolbyRootOperations {
             xmlToolVersion = xmlToolVersion,
             oemPropVersion = oemPropVersion,
             customBinaryModId = customBinaryModId,
-            activeTuningsByPort = dbMeta.activeTuningsByPort
+            activeTuningsByPort = dbMeta.activeTuningsByPort,
+            quarantinedModuleId = quarModId,
+            quarantinedOriginalPath = quarOrigPath
         )
     }
 
+    data class IpcXmlLayers(
+        val activePath: String,
+        val oemPath: String,
+        val liveMountedPath: String,
+        val savedPatchPath: String
+    )
+
     /**
-     * Reads Layer 1 (active XML) and Layer 0 (True OEM Stock via isolated unshare -m) into [ipcDir],
+     * Reads Layer 1 (active/payload XML), Layer 0 (True OEM Stock via isolated bind,ro),
+     * live mounted system XML (for conflict rebase), and saved user_patch.json into [ipcDir],
      * and creates the immutable Golden Stock Snapshot if it does not yet exist.
      */
     fun loadXmlLayersToIpc(
         activeXmlPath: String,
         ipcDir: File,
         backupDir: File
-    ): Pair<String, String> {
+    ): IpcXmlLayers {
         ipcDir.mkdirs()
         val activeFile = File(activeXmlPath)
         val activeOut = File(ipcDir, "active_dax.xml")
         val oemOut = File(ipcDir, "oem_stock_dax.xml")
+        val liveMountedOut = File(ipcDir, "live_mounted_dax.xml")
+        val patchOut = File(ipcDir, "saved_user_patch.json")
+
+        val liveMountedBytes = activeFile.readBytes()
+        liveMountedOut.writeBytes(liveMountedBytes)
+        makeWorldReadableInAppDir(liveMountedOut)
 
         val moduleInstalled = File("$MODULE_DIR/module.prop").exists() &&
             !File("$MODULE_DIR/disable").exists() &&
@@ -123,7 +148,7 @@ object DolbyRootOperations {
         val activeBytes = if (moduleInstalled && payloadFile.isFile && payloadFile.length() > 0L) {
             payloadFile.readBytes()
         } else {
-            activeFile.readBytes()
+            liveMountedBytes
         }
         activeOut.writeBytes(activeBytes)
         makeWorldReadableInAppDir(activeOut)
@@ -136,8 +161,25 @@ object DolbyRootOperations {
             oemOut.delete()
         }
 
+        val savedPatchFile = File(SAVED_USER_PATCH_FILE)
+        val patchPath = if (savedPatchFile.isFile && savedPatchFile.length() > 0L) {
+            runCatching {
+                patchOut.writeBytes(savedPatchFile.readBytes())
+                makeWorldReadableInAppDir(patchOut)
+                patchOut.absolutePath
+            }.getOrDefault("")
+        } else {
+            patchOut.delete()
+            ""
+        }
+
         ensureGoldenBackup(activeXmlPath, activeBytes, oemBytes, backupDir)
-        return activeOut.absolutePath to (if (oemOut.exists()) oemOut.absolutePath else "")
+        return IpcXmlLayers(
+            activePath = activeOut.absolutePath,
+            oemPath = if (oemOut.exists()) oemOut.absolutePath else "",
+            liveMountedPath = liveMountedOut.absolutePath,
+            savedPatchPath = patchPath
+        )
     }
 
     /**
@@ -178,7 +220,11 @@ object DolbyRootOperations {
      * with adaptive post-fs-data.sh fallback when an external skip_mount module (e.g. NLSound)
      * or custom OEM partition (/my_product) overrides the target path.
      */
-    fun commitSystemlessModule(targetXmlPath: String, stagedXmlFile: File): Pair<Boolean, String> {
+    fun commitSystemlessModule(
+        targetXmlPath: String,
+        stagedXmlFile: File,
+        userPatchJson: String = ""
+    ): Pair<Boolean, String> {
         return try {
             val content = stagedXmlFile.readBytes()
             val commitSha = sha256(content)
@@ -195,6 +241,11 @@ object DolbyRootOperations {
             val bootId = readBootId()
             if (bootId.isNotEmpty()) {
                 File(LAST_COMMIT_BOOT_ID_FILE).writeText(bootId)
+            }
+
+            if (userPatchJson.isNotBlank()) {
+                File(SAVED_USER_PATCH_FILE).writeText(userPatchJson)
+                runShell("chmod 0644 \"$SAVED_USER_PATCH_FILE\"")
             }
 
             // Standard module.prop
@@ -216,23 +267,22 @@ object DolbyRootOperations {
             overlayTarget.parentFile?.mkdirs()
             overlayTarget.writeBytes(content)
 
-            // Also keep canonical copy in modRoot/payload.xml for adaptive post-fs-data.sh fallback
+            // Also keep canonical copy in modRoot/payload.xml for adaptive boot-stage hooks
             val payloadFile = File(modRoot, "payload.xml")
             payloadFile.writeBytes(content)
 
             // Ensure proper permissions and SELinux context
             runShell(
                 "chmod 0644 \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" && " +
-                    "chcon u:object_r:vendor_configs_file:s0 \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" 2>/dev/null || true"
+                    "(chcon --reference=\"$targetXmlPath\" \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" 2>/dev/null || " +
+                    "chcon u:object_r:vendor_configs_file:s0 \"${overlayTarget.absolutePath}\" \"${payloadFile.absolutePath}\" 2>/dev/null || true)"
             )
 
-            // Adaptive post-fs-data.sh:
-            // Only performs bind-mount if active file does NOT already match our committed SHA-256
-            // (so NoMount / Mountify remain mount-clean when no external skip_mount module conflicts,
-            // while still winning reliably over NLSound or /my_product bind-mounts!).
-            val postFsScript = File(modRoot, "post-fs-data.sh")
-            postFsScript.writeText(
-                """
+            // Shared idempotent bind-mount guard:
+            // Only performs mount -o bind if active file does NOT already match our committed SHA-256
+            // (stays mount-clean on Mountify / NoMount when no external module conflicts, while
+            // reliably reclaiming priority over aggressive skip_mount modules such as NLSound).
+            val earlyMountScript = """
                 #!/system/bin/sh
                 MODDIR=${'$'}{0%/*}
                 TARGET="$targetXmlPath"
@@ -241,21 +291,196 @@ object DolbyRootOperations {
 
                 [ -f "${'$'}PAYLOAD" ] || exit 0
                 [ -f "${'$'}TARGET" ] || exit 0
+                grep -q '</dolby>' "${'$'}PAYLOAD" 2>/dev/null || exit 0
 
                 CURRENT=${'$'}(sha256sum "${'$'}TARGET" 2>/dev/null | cut -d' ' -f1)
                 if [ "${'$'}CURRENT" != "${'$'}EXPECTED" ]; then
                     chmod 0644 "${'$'}PAYLOAD"
-                    chcon u:object_r:vendor_configs_file:s0 "${'$'}PAYLOAD" 2>/dev/null
-                    mount --bind "${'$'}PAYLOAD" "${'$'}TARGET" 2>/dev/null
+                    chcon --reference="${'$'}TARGET" "${'$'}PAYLOAD" 2>/dev/null || chcon u:object_r:vendor_configs_file:s0 "${'$'}PAYLOAD" 2>/dev/null
+                    mount -o bind "${'$'}PAYLOAD" "${'$'}TARGET" 2>/dev/null
                 fi
+            """.trimIndent() + "\n"
+
+            // Stage 1: post-fs-data.sh (early boot on Magisk / KSU / APatch)
+            val postFsScript = File(modRoot, "post-fs-data.sh")
+            postFsScript.writeText(earlyMountScript)
+
+            // Stage 2: post-mount.sh (KernelSU / APatch: runs strictly AFTER all post-fs-data.sh & overlays,
+            // BEFORE audio HAL starts — wins deterministically regardless of f2fs/ext4 directory order)
+            val postMountScript = File(modRoot, "post-mount.sh")
+            postMountScript.writeText(earlyMountScript)
+
+            // Stage 3: service.sh (Magisk fallback & safety net against late service.sh bind-mounts):
+            // Checks once on late_start and once after sys.boot_completed=1; ONLY if another module
+            // overrode TARGET does it re-bind in init namespace (PID 1) and softly restart Dolby DMS.
+            val serviceScript = File(modRoot, "service.sh")
+            serviceScript.writeText(
+                """
+                #!/system/bin/sh
+                MODDIR=${'$'}{0%/*}
+                TARGET="$targetXmlPath"
+                PAYLOAD="${'$'}MODDIR/payload.xml"
+                EXPECTED="$commitSha"
+
+                enforce_and_reload() {
+                    [ -f "${'$'}PAYLOAD" ] || return 0
+                    [ -f "${'$'}TARGET" ] || return 0
+                    grep -q '</dolby>' "${'$'}PAYLOAD" 2>/dev/null || return 0
+
+                    CURRENT=${'$'}(sha256sum "${'$'}TARGET" 2>/dev/null | cut -d' ' -f1)
+                    [ "${'$'}CURRENT" = "${'$'}EXPECTED" ] && return 0
+
+                    chmod 0644 "${'$'}PAYLOAD"
+                    chcon --reference="${'$'}TARGET" "${'$'}PAYLOAD" 2>/dev/null || chcon u:object_r:vendor_configs_file:s0 "${'$'}PAYLOAD" 2>/dev/null
+                    nsenter -t 1 -m mount -o bind "${'$'}PAYLOAD" "${'$'}TARGET" 2>/dev/null || mount -o bind "${'$'}PAYLOAD" "${'$'}TARGET" 2>/dev/null
+
+                    for svc in ${'$'}(getprop | grep -E '^\[init\.svc\.[^]]*dms[^]]*\]: \[running\]${'$'}' | sed -n 's/^\[init\.svc\.\([^]]*\)\].*/\1/p'); do
+                        stop "${'$'}svc" 2>/dev/null
+                        sleep 1
+                        start "${'$'}svc" 2>/dev/null
+                    done
+                }
+
+                enforce_and_reload
+
+                i=0
+                while [ "${'$'}(getprop sys.boot_completed)" != "1" ] && [ "${'$'}i" -lt 60 ]; do
+                    sleep 2
+                    i=${'$'}((i + 1))
+                done
+                sleep 8
+                enforce_and_reload
                 """.trimIndent() + "\n"
             )
-            runShell("chmod 0755 \"${postFsScript.absolutePath}\"")
+
+            runShell(
+                "chmod 0755 \"${postFsScript.absolutePath}\" \"${postMountScript.absolutePath}\" \"${serviceScript.absolutePath}\""
+            )
 
             true to "Module $MODULE_ID updated (SHA256=${commitSha.take(12)}). Reboot to apply permanently."
         } catch (t: Throwable) {
             false to "Commit failed: ${t.message}"
         }
+    }
+
+    /**
+     * Opt-in surgical quarantine: moves ONLY the single conflicting Dolby XML file inside a
+     * third-party module (e.g. NLSound) into DaxTune's reversible quarantine folder, leaving
+     * the rest of the third-party module completely intact and active.
+     */
+    fun quarantineExternalDolbyXml(
+        moduleId: String,
+        sourcePath: String,
+        targetXmlPath: String
+    ): Pair<Boolean, String> {
+        return try {
+            val normalizedPath = normalizeModulePath(sourcePath)
+            val srcFile = File(normalizedPath)
+            val canonicalSrc = srcFile.canonicalPath
+            val canonicalModulesRoot = File(MODULES_ROOT).canonicalPath
+            val canonicalOwnDir = File(MODULE_DIR).canonicalPath
+
+            if (!canonicalSrc.startsWith("$canonicalModulesRoot/") ||
+                canonicalSrc.startsWith("$canonicalOwnDir/") ||
+                !canonicalSrc.endsWith(".xml", ignoreCase = true) ||
+                !srcFile.isFile
+            ) {
+                return false to "Refused to touch non-module file: $normalizedPath"
+            }
+
+            if (File(QUARANTINE_MANIFEST_FILE).isFile && readQuarantineInfo().second != canonicalSrc) {
+                restoreQuarantinedXml()
+            }
+
+            val qDir = File(QUARANTINE_DIR)
+            qDir.mkdirs()
+            val stashFile = File(QUARANTINE_STASH_FILE)
+            val bytes = srcFile.readBytes()
+            val origSha = sha256(bytes)
+            stashFile.writeBytes(bytes)
+            if (sha256(stashFile.readBytes()) != origSha) {
+                return false to "Quarantine backup verification failed"
+            }
+
+            val cleanModId = moduleId.ifBlank { extractModuleIdFromPath(canonicalSrc) }
+            File(QUARANTINE_MANIFEST_FILE).writeText(
+                "moduleId=$cleanModId\noriginalPath=$canonicalSrc\nsha256=$origSha\n"
+            )
+            if (!srcFile.delete()) {
+                return false to "Failed to remove original conflicting XML: $canonicalSrc"
+            }
+
+            // Immediately apply DaxTune's payload.xml on top if present, and reload DMS.
+            val payload = File(MODULE_DIR, "payload.xml")
+            if (payload.isFile && targetXmlPath.isNotBlank() && File(targetXmlPath).exists()) {
+                runShell(
+                    "chmod 0644 \"${payload.absolutePath}\" && " +
+                        "(chcon --reference=\"$targetXmlPath\" \"${payload.absolutePath}\" 2>/dev/null || " +
+                        "chcon u:object_r:vendor_configs_file:s0 \"${payload.absolutePath}\" 2>/dev/null || true) && " +
+                        "(nsenter -t 1 -m mount -o bind \"${payload.absolutePath}\" \"$targetXmlPath\" 2>/dev/null || " +
+                        "mount -o bind \"${payload.absolutePath}\" \"$targetXmlPath\" 2>/dev/null || true)"
+                )
+                restartDolbyDmsServices()
+            }
+
+            true to "Moved $cleanModId Dolby XML to backup (other module features stay intact)."
+        } catch (t: Throwable) {
+            false to "Quarantine failed: ${t.message}"
+        }
+    }
+
+    /**
+     * Restores a previously quarantined single Dolby XML file back to its original module path.
+     */
+    fun restoreQuarantinedXml(): Pair<Boolean, String> {
+        return try {
+            val (modId, origPath) = readQuarantineInfo()
+            val stashFile = File(QUARANTINE_STASH_FILE)
+            if (origPath.isBlank() || !stashFile.isFile) {
+                return false to "No quarantined module XML found"
+            }
+            val dest = File(origPath)
+            dest.parentFile?.mkdirs()
+            dest.writeBytes(stashFile.readBytes())
+            runShell("chmod 0644 \"${dest.absolutePath}\"")
+            runShell("rm -rf \"$QUARANTINE_DIR\"")
+            true to "Restored Dolby XML back to ${modId.ifBlank { "module" }}. Reboot to re-apply."
+        } catch (t: Throwable) {
+            false to "Restore failed: ${t.message}"
+        }
+    }
+
+    private fun readQuarantineInfo(): Pair<String, String> {
+        val manifest = File(QUARANTINE_MANIFEST_FILE)
+        if (!manifest.isFile || !File(QUARANTINE_STASH_FILE).isFile) return "" to ""
+        return runCatching {
+            var modId = ""
+            var origPath = ""
+            manifest.readLines().forEach { line ->
+                when {
+                    line.startsWith("moduleId=") -> modId = line.removePrefix("moduleId=").trim()
+                    line.startsWith("originalPath=") -> origPath = line.removePrefix("originalPath=").trim()
+                }
+            }
+            modId to origPath
+        }.getOrDefault("" to "")
+    }
+
+    private fun normalizeModulePath(raw: String): String {
+        val trimmed = raw.trim()
+        return when {
+            trimmed.startsWith("/data/adb/modules/") -> trimmed
+            trimmed.startsWith("/adb/modules/") -> "/data$trimmed"
+            else -> trimmed
+        }
+    }
+
+    private fun restartDolbyDmsServices() {
+        runShell(
+            "for svc in \$(getprop | grep -E '^\\[init\\.svc\\.[^]]*dms[^]]*\\]: \\[running\\]\$' | " +
+                "sed -n 's/^\\[init\\.svc\\.\\([^]]*\\)\\].*/\\1/p'); do " +
+                "stop \"\$svc\" 2>/dev/null; sleep 1; start \"\$svc\" 2>/dev/null; done"
+        )
     }
 
     /**
@@ -291,11 +516,17 @@ object DolbyRootOperations {
      */
     fun removeSystemlessModule(): Pair<Boolean, String> {
         return try {
+            val restoredNote = if (File(QUARANTINE_MANIFEST_FILE).isFile) {
+                val (restored, _) = restoreQuarantinedXml()
+                if (restored) " Quarantined module XML restored." else ""
+            } else {
+                ""
+            }
             val dir = File(MODULE_DIR)
             if (dir.exists()) {
                 runShell("rm -rf \"$MODULE_DIR\"")
             }
-            true to "Removed $MODULE_ID. Reboot to restore previous config."
+            true to "Removed $MODULE_ID.$restoredNote Reboot to restore previous config."
         } catch (t: Throwable) {
             false to "Restore failed: ${t.message}"
         }
@@ -456,7 +687,7 @@ object DolbyRootOperations {
             if (parts.size < 5) continue
             val mountPoint = parts[4]
             if (mountPoint == activeXmlPath) {
-                val rootField = parts[3]
+                val rootField = normalizeModulePath(parts[3])
                 val modId = extractModuleIdFromPath(rootField)
                 val srcType = if (modId == MODULE_ID) ConfigSourceType.DAXTUNE_OVERLAY else ConfigSourceType.BIND_MOUNT
                 return ExternalModInfo(srcType, modId, rootField, activeSha, oemSha, conflict, lastCommittedSha)
@@ -600,8 +831,8 @@ object DolbyRootOperations {
         val activeTuningsByPort: Map<String, String>
     )
 
-    fun readLiveSqliteState(): LiveSqliteState {
-        val meta = readSqliteMetadata(File(SQLITE_DB_PATH))
+    fun readLiveSqliteState(liveDeviceIdsByPort: Map<String, String> = emptyMap()): LiveSqliteState {
+        val meta = readSqliteMetadata(File(SQLITE_DB_PATH), liveDeviceIdsByPort)
         return LiveSqliteState(
             profileId = meta.profileId,
             dapEnabled = meta.dapEnabled,
@@ -617,8 +848,19 @@ object DolbyRootOperations {
         val activeTuningsByPort: Map<String, String> = emptyMap()
     )
 
-    private fun readSqliteMetadata(dbFile: File): SqliteMeta {
-        if (!dbFile.exists()) return SqliteMeta("", -1, false)
+    private fun readSqliteMetadata(
+        dbFile: File,
+        liveDeviceIdsByPort: Map<String, String> = emptyMap()
+    ): SqliteMeta {
+        val knownPorts = listOf("internal_speaker", "headphone", "bluetooth", "usb", "hdmi", "miracast")
+        if (!dbFile.exists()) {
+            val fallbackByPort = linkedMapOf<String, String>()
+            for (port in knownPorts) {
+                val dev = liveDeviceIdsByPort[port]?.trim().orEmpty()
+                if (dev.isNotEmpty()) fallbackByPort[port] = dev
+            }
+            return SqliteMeta("", -1, false, activeTuningsByPort = fallbackByPort)
+        }
         return runCatching {
             val db = SQLiteDatabase.openDatabase(dbFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
             db.use {
@@ -640,9 +882,9 @@ object DolbyRootOperations {
                     }
                 }
                 val activeByPort = linkedMapOf<String, String>()
-                val knownPorts = listOf("internal_speaker", "headphone", "bluetooth", "usb", "hdmi", "miracast")
                 for (port in knownPorts) {
-                    val activeDevId = map[port]?.trim().orEmpty()
+                    val activeDevId = liveDeviceIdsByPort[port]?.trim().takeIf { !it.isNullOrEmpty() }
+                        ?: map[port]?.trim().orEmpty()
                     if (activeDevId.isEmpty()) continue
                     val resolved = deviceToTuning[port to activeDevId.lowercase()]
                         ?: deviceToTuning.entries.firstOrNull { (k, _) -> k.second == activeDevId.lowercase() }?.value
@@ -657,7 +899,9 @@ object DolbyRootOperations {
                     activeTuningsByPort = activeByPort
                 )
             }
-        }.getOrDefault(SqliteMeta("", -1, false))
+        }.getOrDefault(
+            SqliteMeta("", -1, false, activeTuningsByPort = liveDeviceIdsByPort)
+        )
     }
 
     private fun formatDapCoreVersion(raw: String): String {

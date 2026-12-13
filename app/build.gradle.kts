@@ -1,3 +1,5 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -42,6 +44,15 @@ android {
             // Temporary debug keystore for local smoke-test verification on device
             signingConfig = signingConfigs.getByName("debug")
         }
+
+        // Local iteration build: release-like, but no R8/shrinking and no lint.
+        create("releaseFast") {
+            initWith(getByName("release"))
+            isMinifyEnabled = false
+            isShrinkResources = false
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
     }
 
     buildFeatures {
@@ -50,8 +61,8 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_17
-        targetCompatibility = JavaVersion.VERSION_17
+        sourceCompatibility = JavaVersion.VERSION_26
+        targetCompatibility = JavaVersion.VERSION_26
     }
 
     packaging {
@@ -70,9 +81,23 @@ android {
     }
 }
 
+// Main release keeps lintVital; releaseFast is for iteration and skips lint.
+tasks.configureEach {
+    if (name.contains("ReleaseFast") && name.startsWith("lint")) {
+        enabled = false
+    }
+}
+
 composeCompiler {
     includeSourceInformation = false
     includeTraceMarkers = false
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_26)
+        freeCompilerArgs.add("-Xfull-value-classes")
+    }
 }
 
 dependencies {
@@ -83,4 +108,6 @@ dependencies {
     implementation(platform("androidx.compose:compose-bom-alpha:2026.12.00"))
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3-adaptive-navigation-suite")
+    implementation("androidx.compose.material3.adaptive:adaptive")
 }

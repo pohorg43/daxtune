@@ -18,7 +18,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 data class XmlLayersResult(
     val activeXml: String,
-    val oemStockXml: String?
+    val oemStockXml: String?,
+    val liveMountedXml: String? = null,
+    val savedPatchJson: String? = null
 )
 
 /**
@@ -143,7 +145,9 @@ class DaxRootClient(private val context: Context) {
                     xmlToolVersion = b.getString(DaxRootService.KEY_XML_TOOL_VERSION, ""),
                     oemPropVersion = b.getString(DaxRootService.KEY_OEM_PROP_VERSION, ""),
                     customBinaryModId = b.getString(DaxRootService.KEY_CUSTOM_BIN_MOD, ""),
-                    activeTuningsByPort = parseTuningPortMap(b)
+                    activeTuningsByPort = parseTuningPortMap(b),
+                    quarantinedModuleId = b.getString(DaxRootService.KEY_QUARANTINE_MOD_ID, ""),
+                    quarantinedOriginalPath = b.getString(DaxRootService.KEY_QUARANTINE_ORIG_PATH, "")
                 )
             })
         }
@@ -164,7 +168,16 @@ class DaxRootClient(private val context: Context) {
                 val activeFile = File(b.getString(DaxRootService.KEY_ACTIVE_IPC_FILE, ""))
                 val oemPath = b.getString(DaxRootService.KEY_OEM_IPC_FILE, "")
                 val oemText = if (oemPath.isNotEmpty() && File(oemPath).exists()) File(oemPath).readText() else null
-                XmlLayersResult(activeXml = activeFile.readText(), oemStockXml = oemText)
+                val livePath = b.getString(DaxRootService.KEY_LIVE_MOUNTED_IPC_FILE, "")
+                val liveText = if (livePath.isNotEmpty() && File(livePath).exists()) File(livePath).readText() else null
+                val patchPath = b.getString(DaxRootService.KEY_SAVED_PATCH_IPC_FILE, "")
+                val patchText = if (patchPath.isNotEmpty() && File(patchPath).exists()) File(patchPath).readText() else null
+                XmlLayersResult(
+                    activeXml = activeFile.readText(),
+                    oemStockXml = oemText,
+                    liveMountedXml = liveText,
+                    savedPatchJson = patchText
+                )
             })
         }
     }
@@ -248,14 +261,52 @@ class DaxRootClient(private val context: Context) {
         return out
     }
 
-    fun commitSystemless(targetXmlPath: String, patchedXml: String, onResult: (Result<String>) -> Unit) {
+    fun commitSystemless(
+        targetXmlPath: String,
+        patchedXml: String,
+        userPatchJson: String = "",
+        onResult: (Result<String>) -> Unit
+    ) {
         ipcDir.mkdirs()
         val staged = File(ipcDir, "staged_commit.xml").apply { writeText(patchedXml) }
         val req = Bundle().apply {
             putString(DaxRootService.KEY_XML_PATH, targetXmlPath)
             putString(DaxRootService.KEY_STAGED_FILE, staged.absolutePath)
+            if (userPatchJson.isNotBlank()) {
+                putString(DaxRootService.KEY_PATCH_JSON, userPatchJson)
+            }
         }
         sendRequest(DaxRootService.MSG_COMMIT_SYSTEMLESS, req) { res ->
+            onResult(res.mapCatching { b ->
+                val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
+                if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)
+                msg
+            })
+        }
+    }
+
+    fun quarantineConflictingXml(
+        moduleId: String,
+        sourcePath: String,
+        targetXmlPath: String,
+        onResult: (Result<String>) -> Unit
+    ) {
+        val req = Bundle().apply {
+            putString(DaxRootService.KEY_MOD_ID, moduleId)
+            putString(DaxRootService.KEY_MOD_SOURCE_PATH, sourcePath)
+            putString(DaxRootService.KEY_XML_PATH, targetXmlPath)
+        }
+        sendRequest(DaxRootService.MSG_QUARANTINE_CONFLICT, req) { res ->
+            onResult(res.mapCatching { b ->
+                val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
+                if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)
+                msg
+            })
+        }
+    }
+
+    fun restoreQuarantinedXml(onResult: (Result<String>) -> Unit) {
+        sendRequest(DaxRootService.MSG_RESTORE_QUARANTINE, Bundle()) { res ->
             onResult(res.mapCatching { b ->
                 val msg = b.getString(DaxRootService.KEY_MESSAGE, "")
                 if (!b.getBoolean(DaxRootService.KEY_OK, false)) error(msg)

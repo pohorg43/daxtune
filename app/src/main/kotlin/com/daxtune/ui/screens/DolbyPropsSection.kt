@@ -8,7 +8,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -23,14 +25,16 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
@@ -42,6 +46,8 @@ import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
+import com.daxtune.ui.theme.DaxShapeTokens
+import com.daxtune.ui.theme.DaxTextStyles
 import kotlin.math.roundToInt
 
 @Composable
@@ -52,9 +58,17 @@ fun DolbyPropsSection(controller: DaxTuneController) {
         }
     }
 
-    var showInactive by remember { mutableStateOf(false) }
-    var editingProp by remember { mutableStateOf<DolbySystemProperty?>(null) }
-    var pendingPropChange by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showInactive by rememberSaveable { mutableStateOf(false) }
+
+    // Only the prop identity (name) is saveable; the DolbySystemProperty model object
+    // itself stays transient and is re-read from controller.dolbyProps on restore.
+    var editingPropName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingPropChange by rememberSaveable(
+        stateSaver = Saver<Pair<String, String>?, List<String>>(
+            save = { it?.let { p -> listOf(p.first, p.second) } },
+            restore = { saved -> saved.takeIf { it.size >= 2 }?.let { it[0] to it[1] } }
+        )
+    ) { mutableStateOf<Pair<String, String>?>(null) }
 
     val applyOrWarn: (String, String) -> Unit = { key, value ->
         if (controller.env?.daxTuneModuleInstalled == true) {
@@ -73,7 +87,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
         // Summary & Clickable Colored Status Pills
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
+            shape = DaxShapeTokens.card,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
         ) {
@@ -100,7 +114,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                     } else {
                         OutlinedButton(
                             onClick = { controller.scanDolbyProperties() },
-                            shape = RoundedCornerShape(50)
+                            shape = DaxShapeTokens.pill
                         ) {
                             Text(stringResource(R.string.props_scan))
                         }
@@ -123,7 +137,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
         if (showInactive && displayed.isNotEmpty()) {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
+                shape = DaxShapeTokens.tile,
                 colors = CardDefaults.cardColors(
                     containerColor = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f)
                 )
@@ -158,19 +172,19 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                 DolbyPropCard(
                     prop = prop,
                     onDirectValueChange = { newVal -> applyOrWarn(prop.name, newVal) },
-                    onTapStringEdit = { editingProp = prop }
+                    onTapStringEdit = { editingPropName = prop.name }
                 )
             }
         }
     }
 
-    val target = editingProp
+    val target = editingPropName?.let { name -> allProps.firstOrNull { it.name == name } }
     if (target != null) {
         EditDolbyPropDialog(
             prop = target,
-            onDismiss = { editingProp = null },
+            onDismiss = { editingPropName = null },
             onSave = { newVal ->
-                editingProp = null
+                editingPropName = null
                 applyOrWarn(target.name, newVal)
             }
         )
@@ -180,7 +194,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
     if (pending != null) {
         AlertDialog(
             onDismissRequest = { pendingPropChange = null },
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             title = {
                 Text(
                     text = stringResource(R.string.commit_module_dialog_title),
@@ -199,7 +213,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                         pendingPropChange = null
                         controller.setDolbyProperty(pending.first, pending.second, persistToModule = true)
                     },
-                    shape = RoundedCornerShape(50)
+                    shape = CircleShape
                 ) {
                     Text(stringResource(R.string.commit_module_dialog_confirm))
                 }
@@ -248,14 +262,12 @@ private fun DolbyPropCard(
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = prop.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.SemiBold,
+                    style = DaxTextStyles.monoLabelLargeSemiBold,
                     modifier = Modifier.weight(1f)
                 )
                 when {
@@ -275,31 +287,28 @@ private fun DolbyPropCard(
                     }
                     intRange != null -> {
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = DaxShapeTokens.pill,
                             color = MaterialTheme.colorScheme.primaryContainer
                         ) {
                             Text(
                                 text = sliderInt.toString(),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontFamily = FontFamily.Monospace,
-                                fontWeight = FontWeight.Bold,
+                                style = DaxTextStyles.numericLabelLargeBold,
                                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
                     }
-                    isStringEditable -> {
+                    else -> {
                         val badgeVal = prop.currentValue.ifBlank {
                             prop.defaultValue.ifBlank { stringResource(R.string.props_unset) }
                         }
                         Surface(
-                            shape = RoundedCornerShape(50),
+                            shape = DaxShapeTokens.pill,
                             color = MaterialTheme.colorScheme.secondaryContainer
                         ) {
                             Text(
                                 text = badgeVal,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontFamily = FontFamily.Monospace,
+                                style = DaxTextStyles.monoLabelMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer,
                                 modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
@@ -337,7 +346,7 @@ private fun DolbyPropCard(
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Surface(
-                    shape = RoundedCornerShape(50),
+                    shape = DaxShapeTokens.pill,
                     color = if (isInactive) MaterialTheme.colorScheme.surfaceContainerHighest
                     else MaterialTheme.colorScheme.primaryContainer
                 ) {
@@ -353,7 +362,7 @@ private fun DolbyPropCard(
                 }
                 if (prop.isReadOnly) {
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = DaxShapeTokens.pill,
                         color = MaterialTheme.colorScheme.secondaryContainer
                     ) {
                         Text(
@@ -366,7 +375,7 @@ private fun DolbyPropCard(
                 }
                 if (prop.rangeHint.isNotBlank() && !isBoolFlag) {
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = DaxShapeTokens.pill,
                         color = MaterialTheme.colorScheme.tertiaryContainer
                     ) {
                         Text(
@@ -379,42 +388,23 @@ private fun DolbyPropCard(
                 }
                 prop.verifiedBinaries.take(2).forEach { bin ->
                     Surface(
-                        shape = RoundedCornerShape(50),
+                        shape = DaxShapeTokens.pill,
                         color = MaterialTheme.colorScheme.surfaceContainerHighest
                     ) {
                         Text(
                             text = bin,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontFamily = FontFamily.Monospace,
+                            style = DaxTextStyles.monoLabelSmall,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
             }
 
-            if (isInactive) {
-                val valText = prop.currentValue.ifBlank { stringResource(R.string.props_unset) }
-                Text(
-                    text = "= $valText",
-                    style = MaterialTheme.typography.bodySmall,
-                    fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else if (prop.persistedValue.isNotBlank()) {
+            if (!isInactive && prop.persistedValue.isNotBlank()) {
                 Text(
                     text = "system.prop = ${prop.persistedValue}",
-                    style = MaterialTheme.typography.labelSmall,
-                    fontFamily = FontFamily.Monospace,
+                    style = DaxTextStyles.monoLabelSmall,
                     color = MaterialTheme.colorScheme.primary
-                )
-            }
-
-            val localizedNote = resolveLocalizedPropNote(prop.note)
-            if (localizedNote.isNotBlank()) {
-                Text(
-                    text = localizedNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -424,7 +414,7 @@ private fun DolbyPropCard(
         Card(
             onClick = onTapStringEdit,
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
+            shape = DaxShapeTokens.compactCard,
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         ) {
@@ -433,37 +423,13 @@ private fun DolbyPropCard(
     } else {
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (isInactive) MaterialTheme.colorScheme.surfaceContainerLowest
-                else MaterialTheme.colorScheme.surfaceContainerLow
-            ),
-            border = BorderStroke(
-                1.dp,
-                if (isInactive) MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
-            )
+            shape = DaxShapeTokens.compactCard,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
         ) {
             cardContent()
         }
     }
-}
-
-@Composable
-private fun resolveLocalizedPropNote(code: String): String = when (code) {
-    "note_tee" -> stringResource(R.string.prop_note_tee)
-    "note_mi_log" -> stringResource(R.string.prop_note_mi_log)
-    "note_pcm_dump" -> stringResource(R.string.prop_note_pcm_dump)
-    "note_loglevel" -> stringResource(R.string.prop_note_loglevel)
-    "note_oem_id" -> stringResource(R.string.prop_note_oem_id)
-    "note_factory_info" -> stringResource(R.string.prop_note_factory_info)
-    "note_amlogic" -> stringResource(R.string.prop_note_amlogic)
-    "note_legacy_ds2" -> stringResource(R.string.prop_note_legacy_ds2)
-    "note_legacy_fade" -> stringResource(R.string.prop_note_legacy_fade)
-    "note_legacy_profile" -> stringResource(R.string.prop_note_legacy_profile)
-    "note_legacy_dax2" -> stringResource(R.string.prop_note_legacy_dax2)
-    "note_unused_generic" -> stringResource(R.string.prop_note_unused_generic)
-    else -> code
 }
 
 @Composable
@@ -472,44 +438,37 @@ private fun EditDolbyPropDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
-    var valueText by remember(prop.name) {
-        mutableStateOf(prop.persistedValue.ifBlank { prop.currentValue.ifBlank { prop.defaultValue } })
+    val valueFieldState = key(prop.name) {
+        rememberTextFieldState(
+            initialText = prop.persistedValue.ifBlank {
+                prop.currentValue.ifBlank { prop.defaultValue }
+            }
+        )
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         title = { Text(stringResource(R.string.props_edit_title), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = prop.name,
-                    style = MaterialTheme.typography.labelLarge,
-                    fontFamily = FontFamily.Monospace
+                    style = DaxTextStyles.monoLabelLarge
                 )
-                val localizedNote = resolveLocalizedPropNote(prop.note)
-                if (localizedNote.isNotBlank()) {
-                    Text(
-                        text = localizedNote,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                @Suppress("DEPRECATION")
                 OutlinedTextField(
-                    value = valueText,
-                    onValueChange = { valueText = it },
+                    state = valueFieldState,
                     label = { Text(stringResource(R.string.props_value_label)) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
+                    lineLimits = TextFieldLineLimits.SingleLine,
+                    shape = DaxShapeTokens.field,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
             Button(
-                onClick = { onSave(valueText) },
-                shape = RoundedCornerShape(50)
+                onClick = { onSave(valueFieldState.text.toString()) },
+                shape = CircleShape
             ) {
                 Text(stringResource(R.string.action_apply))
             }

@@ -5,16 +5,13 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -26,15 +23,15 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -46,51 +43,81 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.BuildConfig
 import com.daxtune.R
 import com.daxtune.state.DaxTuneController
+import com.daxtune.state.PredictiveBackStyle
+import com.daxtune.ui.components.DaxIcons
+import com.daxtune.ui.components.DaxSectionCard
+import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.theme.ThemeMode
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun SettingsScreen(controller: DaxTuneController) {
     val haptics = rememberDaxHaptics()
-    var showExpertDialog by remember { mutableStateOf(false) }
+    var showExpertDialog by rememberSaveable { mutableStateOf(false) }
+    var showRemoveOverlayDialog by rememberSaveable { mutableStateOf(false) }
 
     if (showExpertDialog) {
         AlertDialog(
             onDismissRequest = { showExpertDialog = false },
-            shape = RoundedCornerShape(28.dp),
+            shape = MaterialTheme.shapes.extraLarge,
             title = { Text(stringResource(R.string.expert_dialog_title), fontWeight = FontWeight.Bold) },
             text = { Text(stringResource(R.string.expert_dialog_body)) },
             confirmButton = {
-                TextButton(onClick = {
-                    controller.expertModeUnlocked = true
-                    showExpertDialog = false
-                }) {
+                TextButton(
+                    onClick = {
+                        controller.expertModeUnlocked = true
+                        showExpertDialog = false
+                    },
+                    shape = CircleShape
+                ) {
                     Text(stringResource(R.string.expert_dialog_confirm), color = MaterialTheme.colorScheme.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showExpertDialog = false }) {
+                    Text(stringResource(R.string.action_cancel))
+                }
+            }
+        )
+    }
+
+    if (showRemoveOverlayDialog) {
+        AlertDialog(
+            onDismissRequest = { showRemoveOverlayDialog = false },
+            shape = MaterialTheme.shapes.extraLarge,
+            title = { Text(stringResource(R.string.overlay_remove_dialog_title), fontWeight = FontWeight.Bold) },
+            text = { Text(stringResource(R.string.overlay_remove_dialog_body)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        haptics.reset()
+                        controller.removeSystemlessOverlay()
+                        showRemoveOverlayDialog = false
+                    },
+                    shape = CircleShape
+                ) {
+                    Text(
+                        stringResource(R.string.overlay_remove_dialog_confirm),
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRemoveOverlayDialog = false }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -111,26 +138,21 @@ fun SettingsScreen(controller: DaxTuneController) {
                 ThemeMode.LIGHT -> ThemeMode.DARK
                 ThemeMode.DARK -> ThemeMode.SYSTEM
             }
-            var themeSpinStep by remember { mutableIntStateOf(0) }
+            var themeSpinStep by rememberSaveable { mutableIntStateOf(0) }
             val buttonScale = remember { Animatable(1f) }
+            val buttonScaleSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
             LaunchedEffect(themeSpinStep) {
                 if (themeSpinStep > 0) {
                     buttonScale.snapTo(0.92f)
                     buttonScale.animateTo(
                         targetValue = 1f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioMediumBouncy,
-                            stiffness = Spring.StiffnessMedium
-                        )
+                        animationSpec = buttonScaleSpec
                     )
                 }
             }
             val iconRotation by animateFloatAsState(
                 targetValue = themeSpinStep * 180f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioMediumBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                ),
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>(),
                 label = "themeIconSpin"
             )
             val themeContainer by animateColorAsState(
@@ -197,9 +219,14 @@ fun SettingsScreen(controller: DaxTuneController) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
-                        ThemeModeGlyph(
-                            mode = controller.themeMode,
-                            color = themeContent,
+                        Icon(
+                            imageVector = when (controller.themeMode) {
+                                ThemeMode.SYSTEM -> DaxIcons.ThemeSystem
+                                ThemeMode.LIGHT -> DaxIcons.ThemeLight
+                                ThemeMode.DARK -> DaxIcons.ThemeDark
+                            },
+                            contentDescription = null,
+                            tint = themeContent,
                             modifier = Modifier
                                 .size(16.dp)
                                 .graphicsLayer { rotationZ = iconRotation }
@@ -276,6 +303,43 @@ fun SettingsScreen(controller: DaxTuneController) {
             )
         }
 
+        // Predictive Back Card
+        ExpressiveSettingsCard(title = stringResource(R.string.settings_predictive_back)) {
+            Text(
+                text = stringResource(R.string.settings_predictive_back_style),
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold
+            )
+            ExpressiveConnectedToggleGroup(
+                options = listOf(
+                    stringResource(R.string.predictive_back_style_coloros),
+                    stringResource(R.string.predictive_back_style_material3)
+                ),
+                selectedIndex = if (controller.predictiveBackStyle == PredictiveBackStyle.MATERIAL_3) 1 else 0,
+                onSelected = { idx ->
+                    controller.updatePredictiveBackStyle(
+                        if (idx == 1) PredictiveBackStyle.MATERIAL_3 else PredictiveBackStyle.COLOR_OS
+                    )
+                },
+                height = 38.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            )
+            HorizontalDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_predictive_back_scrim),
+                subtitle = stringResource(R.string.settings_predictive_back_scrim_desc),
+                checked = controller.predictiveBackScrim,
+                onCheckedChange = { controller.updatePredictiveBackScrim(it) }
+            )
+            HorizontalDivider()
+            SettingsToggleRow(
+                title = stringResource(R.string.settings_predictive_back_full_screen_swipe),
+                subtitle = stringResource(R.string.settings_predictive_back_full_screen_swipe_desc),
+                checked = controller.predictiveBackFullScreenSwipe,
+                onCheckedChange = { controller.updatePredictiveBackFullScreenSwipe(it) }
+            )
+        }
+
         // Hardware Safety & Overlay Card
         ExpressiveSettingsCard(title = stringResource(R.string.settings_safety)) {
             val mod = controller.env?.externalMod
@@ -304,12 +368,35 @@ fun SettingsScreen(controller: DaxTuneController) {
                     else controller.expertModeUnlocked = false
                 }
             )
+            val quarMod = controller.env?.quarantinedModuleId.orEmpty()
+            if (quarMod.isNotBlank()) {
+                val restoreBanner = stringResource(R.string.settings_restore_quarantine_banner, quarMod)
+                HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = stringResource(R.string.settings_restore_quarantine_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FilledTonalButton(
+                        onClick = {
+                            haptics.click()
+                            controller.restoreQuarantinedModXml(restoreBanner)
+                        },
+                        enabled = !controller.isResolvingConflict,
+                        shapes = ButtonDefaults.shapes(),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(stringResource(R.string.settings_restore_quarantine, quarMod))
+                    }
+                }
+            }
             if (controller.env?.daxTuneModuleInstalled == true) {
                 HorizontalDivider()
                 OutlinedButton(
                     onClick = {
-                        haptics.reset()
-                        controller.removeSystemlessOverlay()
+                        haptics.click()
+                        showRemoveOverlayDialog = true
                     },
                     shapes = ButtonDefaults.shapes(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
@@ -346,85 +433,12 @@ fun SettingsScreen(controller: DaxTuneController) {
 }
 
 @Composable
-private fun ThemeModeGlyph(
-    mode: ThemeMode,
-    color: Color,
-    modifier: Modifier = Modifier
-) {
-    Canvas(modifier = modifier) {
-        val s = size.minDimension
-        val c = Offset(size.width / 2f, size.height / 2f)
-        val sw = s * 0.12f
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round)
-        when (mode) {
-            ThemeMode.SYSTEM -> {
-                val r = s * 0.38f
-                drawCircle(color = color, radius = r, center = c, style = stroke)
-                drawArc(
-                    color = color,
-                    startAngle = -90f,
-                    sweepAngle = 180f,
-                    useCenter = true,
-                    topLeft = Offset(c.x - r, c.y - r),
-                    size = Size(r * 2f, r * 2f)
-                )
-            }
-            ThemeMode.LIGHT -> {
-                drawCircle(color = color, radius = s * 0.22f, center = c)
-                val inner = s * 0.34f
-                val outer = s * 0.46f
-                for (i in 0 until 8) {
-                    val rad = (i * 45.0) * PI / 180.0
-                    val dx = cos(rad).toFloat()
-                    val dy = sin(rad).toFloat()
-                    drawLine(
-                        color = color,
-                        start = Offset(c.x + dx * inner, c.y + dy * inner),
-                        end = Offset(c.x + dx * outer, c.y + dy * outer),
-                        strokeWidth = sw,
-                        cap = StrokeCap.Round
-                    )
-                }
-            }
-            ThemeMode.DARK -> {
-                val r = s * 0.38f
-                val path = Path().apply {
-                    moveTo(c.x + r * 0.25f, c.y - r * 0.92f)
-                    cubicTo(
-                        c.x - r * 0.85f, c.y - r * 0.72f,
-                        c.x - r * 0.85f, c.y + r * 0.82f,
-                        c.x + r * 0.38f, c.y + r * 0.88f
-                    )
-                    cubicTo(
-                        c.x + r * 0.76f, c.y + r * 0.88f,
-                        c.x + r * 0.96f, c.y + r * 0.56f,
-                        c.x + r * 0.92f, c.y + r * 0.30f
-                    )
-                    cubicTo(
-                        c.x + r * 0.16f, c.y + r * 0.42f,
-                        c.x - r * 0.22f, c.y - r * 0.26f,
-                        c.x + r * 0.25f, c.y - r * 0.92f
-                    )
-                    close()
-                }
-                drawPath(path = path, color = color)
-            }
-        }
-    }
-}
-
-@Composable
 private fun ExpressiveSettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(26.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-    ) {
-        Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    DaxSectionCard(contentPadding = PaddingValues(18.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
@@ -447,7 +461,17 @@ private fun SettingsToggleRow(
     val haptics = rememberDaxHaptics()
     val contentAlpha = if (enabled) 1f else 0.45f
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                enabled = enabled,
+                role = Role.Switch,
+                onValueChange = {
+                    haptics.toggle(it)
+                    onCheckedChange(it)
+                }
+            ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -467,10 +491,7 @@ private fun SettingsToggleRow(
         Switch(
             checked = checked,
             enabled = enabled,
-            onCheckedChange = {
-                haptics.toggle(it)
-                onCheckedChange(it)
-            }
+            onCheckedChange = null
         )
     }
 }
