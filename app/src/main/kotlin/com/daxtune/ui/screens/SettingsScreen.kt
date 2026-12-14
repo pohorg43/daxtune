@@ -1,5 +1,7 @@
 package com.daxtune.ui.screens
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
@@ -35,6 +37,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
@@ -65,10 +69,13 @@ import com.daxtune.ui.components.DaxSectionCard
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.theme.DaxDimens
+import com.daxtune.ui.theme.DaxShapeTokens
 import com.daxtune.ui.theme.LocalDaxAdaptiveLayout
 import com.daxtune.ui.theme.ThemeMode
 
 private val SettingsRowInset = 8.dp
+private const val DAXTUNE_GITHUB_URL = "https://github.com/pohorg43/daxtune"
+private const val NLSOUND_TELEGRAM_URL = "https://t.me/nlsound_team"
 
 @Composable
 fun SettingsScreen(controller: DaxTuneController) {
@@ -487,29 +494,115 @@ private fun SafetySettingsCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun AboutSettingsCard() {
+    val context = LocalContext.current
+    val haptics = rememberDaxHaptics()
     val contentInset = Modifier.padding(horizontal = SettingsRowInset)
+    val openExternalUrl: (String) -> Unit = { url ->
+        val _ = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+    }
+
     ExpressiveSettingsCard(title = stringResource(R.string.settings_about)) {
-        Text(
-            text = "DaxTune v${BuildConfig.VERSION_NAME}",
-            modifier = contentInset,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
+        Row(
+            modifier = contentInset.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "DaxTune v${BuildConfig.VERSION_NAME}",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = DaxShapeTokens.pill,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest
+            ) {
+                Text(
+                    text = "GNU GPL-3.0",
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontFamily = FontFamily.Monospace,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
         Text(
             text = stringResource(R.string.settings_about_desc),
             modifier = contentInset,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
-        Text(
-            text = "GPL-3.0",
-            modifier = contentInset,
-            style = MaterialTheme.typography.labelSmall,
-            fontFamily = FontFamily.Monospace,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+        OutlinedButton(
+            onClick = {
+                haptics.click()
+                openExternalUrl(DAXTUNE_GITHUB_URL)
+            },
+            shapes = ButtonDefaults.shapes(),
+            modifier = contentInset.fillMaxWidth()
+        ) {
+            Text(stringResource(R.string.settings_about_github))
+        }
+        SettingsDivider()
+        Surface(
+            modifier = contentInset.fillMaxWidth(),
+            shape = DaxShapeTokens.field,
+            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.42f),
+            border = BorderStroke(
+                DaxDimens.borderWidth,
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = stringResource(R.string.settings_about_nlsound_title),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Surface(
+                        shape = DaxShapeTokens.pill,
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_about_nlsound_badge),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer
+                        )
+                    }
+                }
+                Text(
+                    text = stringResource(R.string.settings_about_nlsound_desc),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FilledTonalButton(
+                    onClick = {
+                        haptics.click()
+                        openExternalUrl(NLSOUND_TELEGRAM_URL)
+                    },
+                    shapes = ButtonDefaults.shapes(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(stringResource(R.string.settings_about_nlsound_telegram))
+                }
+            }
+        }
     }
 }
 

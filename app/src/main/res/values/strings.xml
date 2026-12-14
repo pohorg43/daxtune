@@ -43,6 +43,11 @@
     <string name="settings_safety">Safety &amp; Overlay</string>
     <string name="settings_about">About</string>
     <string name="settings_about_desc">Lightweight open-source Dolby DAX3 analyzer, live tuner, and systemless config manager.</string>
+    <string name="settings_about_github">DaxTune on GitHub</string>
+    <string name="settings_about_nlsound_title">NLSound App</string>
+    <string name="settings_about_nlsound_badge">Closed Alpha</string>
+    <string name="settings_about_nlsound_desc">Next-gen system audio tuning: a joint project with the NLSound team combining the DaxTune engine with deep system-wide audio path and hardware tuning.</string>
+    <string name="settings_about_nlsound_telegram">NLSound Telegram Channel</string>
     <string name="overlay_active">Installed</string>
     <string name="overlay_inactive">Not installed</string>
     <string name="bento_audio_output">Audio Output</string>

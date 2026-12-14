@@ -43,6 +43,11 @@
     <string name="settings_safety">Безопасность и оверлей</string>
     <string name="settings_about">О приложении</string>
     <string name="settings_about_desc">Лёгкий open-source анализатор, live-тюнер и системлесс-редактор конфигураций Dolby DAX3.</string>
+    <string name="settings_about_github">DaxTune на GitHub</string>
+    <string name="settings_about_nlsound_title">NLSound App</string>
+    <string name="settings_about_nlsound_badge">Закрытая альфа</string>
+    <string name="settings_about_nlsound_desc">Системный аудиотюнинг нового поколения: совместный проект с командой NLSound, объединяющий движок DaxTune и глубокую настройку всего аудиотракта и железа.</string>
+    <string name="settings_about_nlsound_telegram">Telegram-канал NLSound</string>
     <string name="overlay_active">Установлен</string>
     <string name="overlay_inactive">Не установлен</string>
     <string name="bento_audio_output">Вывод звука</string>
