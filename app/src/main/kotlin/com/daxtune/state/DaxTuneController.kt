@@ -94,6 +94,9 @@ class DaxTuneController(context: Context) {
     var useDynamicColor by mutableStateOf(prefs.getBoolean("dynamic_color", true))
         private set
 
+    var showStockCurve by mutableStateOf(prefs.getBoolean("show_stock_curve", false))
+        private set
+
     var autoFollowRoute by mutableStateOf(prefs.getBoolean("auto_follow_route", true))
         private set
 
@@ -235,6 +238,11 @@ class DaxTuneController(context: Context) {
     fun updateDynamicColor(enabled: Boolean) {
         useDynamicColor = enabled
         prefs.edit().putBoolean("dynamic_color", enabled).apply()
+    }
+
+    fun updateShowStockCurve(enabled: Boolean) {
+        showStockCurve = enabled
+        prefs.edit().putBoolean("show_stock_curve", enabled).apply()
     }
 
     fun updateAutoFollowRoute(enabled: Boolean) {

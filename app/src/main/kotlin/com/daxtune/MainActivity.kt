@@ -8,6 +8,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -52,6 +53,7 @@ import androidx.compose.material3.adaptive.navigationsuite.ExperimentalMaterial3
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteItem
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
 import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffoldDefaults
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteType
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -78,8 +80,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUp
@@ -91,6 +93,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.lerp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.Lifecycle
@@ -109,7 +112,9 @@ import com.daxtune.ui.screens.SettingsScreen
 import com.daxtune.ui.screens.TunerScreen
 import com.daxtune.ui.theme.DaxDimens
 import com.daxtune.ui.theme.DaxTuneTheme
+import com.daxtune.ui.theme.LocalDaxAdaptiveLayout
 import com.daxtune.ui.theme.ThemeMode
+import com.daxtune.ui.theme.toDaxAdaptiveLayout
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -192,11 +197,7 @@ class MainActivity : ComponentActivity() {
                 themeMode = controller.themeMode,
                 useDynamicColor = controller.useDynamicColor
             ) {
-                CompositionLocalProvider(
-                    LocalHapticEnabled provides controller.hapticFeedbackEnabled
-                ) {
-                    DaxTuneRoot(controller, navigationState)
-                }
+                DaxTuneRoot(controller, navigationState)
             }
         }
     }
@@ -215,13 +216,30 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+@OptIn(ExperimentalMaterial3AdaptiveNavigationSuiteApi::class)
+@Composable
+private fun DaxTuneRoot(controller: DaxTuneController, navigationState: MainNavigationState) {
+    val adaptiveInfo = currentWindowAdaptiveInfoV2()
+    val navigationSuiteType = NavigationSuiteScaffoldDefaults.navigationSuiteType(adaptiveInfo)
+    CompositionLocalProvider(
+        LocalDaxAdaptiveLayout provides adaptiveInfo.toDaxAdaptiveLayout(),
+        LocalHapticEnabled provides controller.hapticFeedbackEnabled
+    ) {
+        DaxTuneScaffold(controller, navigationState, navigationSuiteType)
+    }
+}
+
 @OptIn(
     ExperimentalMaterial3Api::class,
     ExperimentalMaterial3ExpressiveApi::class,
     ExperimentalMaterial3AdaptiveNavigationSuiteApi::class
 )
 @Composable
-private fun DaxTuneRoot(controller: DaxTuneController, navigationState: MainNavigationState) {
+private fun DaxTuneScaffold(
+    controller: DaxTuneController,
+    navigationState: MainNavigationState,
+    navigationSuiteType: NavigationSuiteType
+) {
     val snackbarHost = remember { SnackbarHostState() }
     val haptics = rememberDaxHaptics()
     val currentTab = navigationState.currentTab
@@ -230,9 +248,6 @@ private fun DaxTuneRoot(controller: DaxTuneController, navigationState: MainNavi
     var rootRetryGeneration by remember { mutableIntStateOf(0) }
     val isConnecting = controller.isLoading && controller.env == null && controller.errorMessage == null
     val lifecycleOwner = LocalLifecycleOwner.current
-    val navigationSuiteType = NavigationSuiteScaffoldDefaults.navigationSuiteType(
-        currentWindowAdaptiveInfoV2()
-    )
     var tabContentWidthPx by remember { mutableIntStateOf(0) }
     val navigationScope = rememberCoroutineScope()
     val density = LocalDensity.current
@@ -821,6 +836,7 @@ private fun DaxTuneRoot(controller: DaxTuneController, navigationState: MainNavi
     ) {
         Scaffold(
             topBar = {
+                val adaptiveLayout = LocalDaxAdaptiveLayout.current
                 // Host TopAppBar on a Surface with Transparent bar colors so theme switches
                 // snap instantaneously on the exact same frame (no internal animateColorAsState lag).
                 Surface(
@@ -828,6 +844,7 @@ private fun DaxTuneRoot(controller: DaxTuneController, navigationState: MainNavi
                     contentColor = MaterialTheme.colorScheme.onSurface
                 ) {
                     TopAppBar(
+                        expandedHeight = if (adaptiveLayout.isCompactHeight) 48.dp else TopAppBarDefaults.TopAppBarExpandedHeight,
                         title = {
                             Text(
                                 text = stringResource(R.string.app_name),
@@ -1220,9 +1237,10 @@ private fun MainTabContent(
     saveableStateHolder: SaveableStateHolder,
     isVisible: Boolean = true
 ) {
-    val maxContentWidth = when (tab) {
-        MainTab.OVERVIEW, MainTab.TUNING -> DaxDimens.wideContentMaxWidth
-        MainTab.PRESETS, MainTab.SETTINGS -> DaxDimens.contentMaxWidth
+    val maxContentWidth = if (LocalDaxAdaptiveLayout.current.isExpandedWidth) {
+        DaxDimens.wideContentMaxWidth
+    } else {
+        DaxDimens.contentMaxWidth
     }
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -1252,37 +1270,44 @@ private fun MainTabContent(
     }
 }
 
-/**
- * Material 3 Expressive custom Compose Canvas navigation icons (zero external icon-pack bloat).
- * Every glyph is a clean fill; activity is conveyed by layer alpha and, for the gear,
- * the center dot, alongside the standard NavigationSuiteItem pill.
- */
+/** Selection changes the glyph in the draw phase and opacity on the layer. */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun NavExpressiveIcon(tab: MainTab, selected: Boolean) {
     val color = LocalContentColor.current
+    val selectProgress = animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "navIconSelect"
+    )
     Canvas(
         modifier = Modifier
             .size(24.dp)
-            .graphicsLayer { alpha = if (selected) 1f else 0.78f }
+            .graphicsLayer { alpha = 0.78f + 0.22f * selectProgress.value.coerceIn(0f, 1f) }
     ) {
+        val p = selectProgress.value
         val w = size.width
         val h = size.height
         when (tab) {
             MainTab.OVERVIEW -> {
-                // Super-rounded squircle 2x2 dashboard grid (M3 Expressive).
-                val gap = w * 0.14f
-                val cell = (w - gap) / 2f
-                val cr = CornerRadius(cell * 0.36f, cell * 0.36f)
-                drawRoundRect(color, Offset(0f, 0f), Size(cell, cell), cr, style = Fill)
-                drawRoundRect(color, Offset(cell + gap, 0f), Size(cell, cell), cr, style = Fill)
-                drawRoundRect(color, Offset(0f, cell + gap), Size(cell, cell), cr, style = Fill)
-                drawRoundRect(color, Offset(cell + gap, cell + gap), Size(cell, cell), cr, style = Fill)
+                val gap = w * (0.14f - 0.04f * p)
+                val cell = w * 0.43f
+                val inset = (w - cell * 2f - gap) * 0.5f
+                val cr = CornerRadius(cell * (0.34f + 0.12f * p))
+                repeat(4) { i ->
+                    val x = inset + (i % 2) * (cell + gap)
+                    val y = inset + (i / 2) * (cell + gap)
+                    drawRoundRect(color, Offset(x, y), Size(cell, cell), cr)
+                }
             }
             MainTab.TUNING -> {
-                // Expressive 3-band EQ faders with filled knobs.
-                val xs = listOf(w * 0.2f, w * 0.5f, w * 0.8f)
-                val ys = listOf(h * 0.34f, h * 0.68f, h * 0.44f)
-                xs.forEachIndexed { idx, x ->
+                repeat(3) { i ->
+                    val x = w * (0.20f + i * 0.30f)
+                    val y = h * when (i) {
+                        0 -> lerp(0.46f, 0.30f, p)
+                        1 -> lerp(0.56f, 0.72f, p)
+                        else -> lerp(0.44f, 0.42f, p)
+                    }
                     drawLine(
                         color,
                         Offset(x, h * 0.12f),
@@ -1290,52 +1315,34 @@ private fun NavExpressiveIcon(tab: MainTab, selected: Boolean) {
                         strokeWidth = w * 0.10f,
                         cap = StrokeCap.Round
                     )
-                    drawCircle(
-                        color,
-                        radius = w * 0.14f,
-                        center = Offset(x, ys[idx]),
-                        style = Fill
-                    )
+                    drawCircle(color, radius = w * 0.14f, center = Offset(x, y))
                 }
             }
             MainTab.PRESETS -> {
-                // Stacked expressive pill bars (presets list), always filled.
-                val cr = CornerRadius(h * 0.12f, h * 0.12f)
-                val barH = h * 0.16f
-                drawRoundRect(color, Offset(w * 0.12f, h * 0.16f), Size(w * 0.76f, barH), cr, style = Fill)
-                drawRoundRect(color, Offset(w * 0.12f, h * 0.42f), Size(w * 0.60f, barH), cr, style = Fill)
-                drawRoundRect(color, Offset(w * 0.12f, h * 0.68f), Size(w * 0.76f, barH), cr, style = Fill)
+                val cr = CornerRadius(h * 0.12f)
+                val outer = Size(w * lerp(0.76f, 0.80f, p), h * 0.16f)
+                val middle = Size(w * lerp(0.60f, 0.52f, p), h * 0.16f)
+                drawRoundRect(color, Offset(w * 0.12f, h * 0.16f), outer, cr)
+                drawRoundRect(color, Offset(w * 0.12f, h * 0.42f), middle, cr)
+                drawRoundRect(color, Offset(w * 0.12f, h * 0.68f), outer, cr)
             }
-            MainTab.SETTINGS -> {
-                // Gear: filled teeth, stroked ring and a center dot when selected.
-                val cx = w / 2f
-                val cy = h / 2f
+            MainTab.SETTINGS -> rotate(45f * p) {
                 val outerR = w * 0.40f
-                val teeth = 6
-                for (i in 0 until teeth) {
-                    val ang = (i * 2.0 * PI / teeth).toFloat()
-                    val tx = cx + outerR * cos(ang)
-                    val ty = cy + outerR * sin(ang)
+                repeat(6) { i ->
+                    val angle = (i * PI / 3.0).toFloat()
                     drawCircle(
                         color,
                         radius = w * 0.11f,
-                        center = Offset(tx, ty),
-                        style = Fill
+                        center = center + Offset(outerR * cos(angle), outerR * sin(angle))
                     )
                 }
                 drawCircle(
                     color,
                     radius = w * 0.31f,
-                    center = Offset(cx, cy),
                     style = Stroke(width = w * 0.14f, cap = StrokeCap.Round)
                 )
-                if (selected) {
-                    drawCircle(
-                        color,
-                        radius = w * 0.10f,
-                        center = Offset(cx, cy),
-                        style = Fill
-                    )
+                if (p > 0.01f) {
+                    drawCircle(color, radius = w * 0.10f * p.coerceIn(0f, 1.2f))
                 }
             }
         }

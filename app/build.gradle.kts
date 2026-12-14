@@ -19,6 +19,9 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     androidResources {
@@ -71,6 +74,8 @@ android {
                 "/META-INF/{AL2.0,LGPL2.1}",
                 "META-INF/DEPENDENCIES",
                 "META-INF/*.version",
+                "META-INF/*.kotlin_module",
+                "META-INF/com.android.tools/**",
                 "META-INF/androidx/**/LICENSE.txt",
                 "META-INF/kotlin-project-structure-metadata.json",
                 "kotlin/**/*.kotlin_builtins",
@@ -96,7 +101,12 @@ composeCompiler {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_26)
-        freeCompilerArgs.add("-Xfull-value-classes")
+        freeCompilerArgs.addAll(
+            "-Xfull-value-classes",
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+            "-Xno-receiver-assertions"
+        )
     }
 }
 

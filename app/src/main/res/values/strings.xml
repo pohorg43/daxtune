@@ -22,6 +22,8 @@
     <string name="theme_light">Light</string>
     <string name="settings_dynamic_color">Dynamic Color</string>
     <string name="settings_dynamic_color_desc">Match system wallpaper palette.</string>
+    <string name="settings_show_stock_curve">Show stock curve</string>
+    <string name="settings_show_stock_curve_desc">Dashed reference curve on EQ and PEQ graphs.</string>
     <string name="settings_behavior">Audio &amp; Behavior</string>
     <string name="settings_live_default_desc">Apply DSP adjustments immediately via AudioEffect DAP.</string>
     <string name="settings_auto_route">Auto-follow Audio Route</string>
@@ -131,7 +133,11 @@
     <string name="cat_stage">Stage</string>
     <string name="link_lr_channels">Link L+R</string>
     <string name="chart_selected_band">Selected band</string>
-    <string name="regulator_warning_banner">HARDWARE RISK: Speaker protection thresholds</string>
+    <string name="regulator_threshold_high">High</string>
+    <string name="regulator_threshold_low">Low</string>
+    <string name="regulator_isolated">Isolated Band</string>
+    <string name="regulator_stress_band">S%1$d</string>
+    <string name="regulator_stress_hud">%1$s · %2$s</string>
 
     <string name="tuner_ieq_preset">IEQ Preset</string>
     <string name="tuner_ieq_curve">IEQ 20-Band Target Curve</string>
@@ -223,6 +229,35 @@
     <string name="dynamics_sibilance_hud">B%1$d · %2$s</string>
     <string name="dynamics_leveler_hud">In %1$s · Out %2$s dBFS</string>
     <string name="tuner_section_stress_only">Regulator Stress</string>
+    <string name="tuner_lock">Lock</string>
+    <string name="tuner_unlock">Unlock</string>
+    <string name="tuner_audio_optimizer">Audio Optimizer</string>
+    <string name="tuner_audio_regulator">Audio Regulator</string>
+    <string name="tuner_ieq_amount">IEQ Amount</string>
+    <string name="tuner_volume_modeler_calibration">Volume Modeler Calibration</string>
+    <string name="tuner_volmax_boost">Volmax Boost</string>
+    <string name="tuner_calibration_boost">Calibration Boost</string>
+    <string name="tuner_peak_limiter_ceiling">Peak Limiter Ceiling</string>
+    <string name="tuner_dialog_enhancer">Dialog Enhancer</string>
+    <string name="tuner_dialog_amount">Enhancement Amount</string>
+    <string name="tuner_ducking">Ducking</string>
+    <string name="tuner_reverb_suppression">Reverb Suppression</string>
+    <string name="tuner_suppression_amount">Suppression Amount</string>
+    <string name="tuner_rms_attenuation_target">RMS Attenuation Target</string>
+    <string name="tuner_rms_averaging_window">RMS Averaging Window</string>
+    <string name="tuner_attenuation_attack">Attenuation Attack</string>
+    <string name="tuner_attenuation_release">Attenuation Release</string>
+    <string name="tuner_speaker_distortion_protection">Speaker Distortion Protection</string>
+    <string name="tuner_overdrive">Overdrive</string>
+    <string name="tuner_distortion_slope">Distortion Slope</string>
+    <string name="tuner_timbre_preservation">Timbre Preservation</string>
+    <string name="regulator_thresholds">Thresholds (dBFS)</string>
+    <string name="tuner_mi_ieq_steering">MI IEQ Steering</string>
+    <string name="tuner_mi_dv_leveler_steering">MI DV Leveler Steering</string>
+    <string name="tuner_mi_surround_compressor_steering">MI Surround Compressor Steering</string>
+    <string name="tuner_mi_adaptive_virtualizer_steering">MI Adaptive Virtualizer Steering</string>
+    <string name="tuner_mi_dialog_enhancer_steering">MI Dialog Enhancer Steering</string>
+    <string name="tuner_mi_virtualizer_binaural_steering">MI Virtualizer Binaural Steering</string>
 
     <string name="props_title">Dolby Properties</string>
     <string name="props_subtitle">Shows system properties actively read by Dolby audio services vs inactive entries.</string>
@@ -254,6 +289,7 @@
     <string name="prop_note_unused_generic">Not read by Dolby audio services on this device</string>
 
     <string name="preset_save_title">Save Preset</string>
+    <string name="preset_delete_title">Delete “%1$s”?</string>
     <string name="preset_name_hint">Preset name</string>
     <string name="preset_import_title">Import Preset</string>
     <string name="preset_import_from_file">Choose JSON file…</string>
@@ -273,6 +309,7 @@
     <string name="preset_compat_warn_both">Different device and DAX version — review after applying.</string>
     <string name="preset_compat_schema_error">Incompatible config format — update DaxTune or recreate preset.</string>
     <string name="diff_section_title">Changes vs Base (%1$d)</string>
+    <string name="diff_more_count">+%1$d more</string>
     <string name="diff_empty">No modifications yet.</string>
     <string name="saved_presets_title">Saved Presets</string>
     <string name="saved_presets_empty">No saved presets yet.</string>

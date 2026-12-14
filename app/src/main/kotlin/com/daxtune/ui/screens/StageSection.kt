@@ -14,23 +14,26 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.ComplexEqEngine
 import com.daxtune.core.model.DaxProfile
 import com.daxtune.core.model.DaxScale
 import com.daxtune.core.model.DaxTuning
+import com.daxtune.core.model.ParamUnit
 import com.daxtune.core.model.ProfileEndpoint
 import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.EqualizerCardHeader
 import com.daxtune.ui.charts.StageRadarCanvas
+import com.daxtune.ui.components.DaxCollapsibleSectionCard
 import com.daxtune.ui.components.DaxFineValuesSection
 import com.daxtune.ui.components.DaxSectionCard
 import com.daxtune.ui.components.DaxSliderRow
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
+import com.daxtune.ui.components.TunerSliderParamRow
 import com.daxtune.ui.theme.DaxShapeTokens
 import java.util.Locale
 
@@ -84,7 +87,6 @@ fun StageSection(
     baseTuning: DaxTuning?
 ) {
     var stageLocked by rememberSaveable { mutableStateOf(false) }
-    var decoderLocked by rememberSaveable { mutableStateOf(false) }
     var fineExpanded by rememberSaveable { mutableStateOf(false) }
     val fineSpatialSpec = MaterialTheme.motionScheme.defaultSpatialSpec<IntSize>()
 
@@ -112,174 +114,25 @@ fun StageSection(
     val surroundBoost = (ep?.getInt(ST_TAG_SURROUND_BOOST) ?: 0).coerceIn(0, 96)
     val diffuseToFront = (selectedProfile?.getInt(ST_TAG_DIFFUSE_TO_FRONT) ?: 0).coerceIn(0, 8)
 
-    val baseProfile = if (selectedProfile != null) {
-        controller.baseDocument?.profiles?.firstOrNull { it.id == selectedProfile.id }
-    } else {
-        null
-    }
-    val baseEndpoint = if (ep != null && selectedProfile != null) {
-        controller.baseDocument?.profiles?.firstOrNull { it.id == selectedProfile.id }
-            ?.endpoints?.get(ep.endpointId)
-    } else {
-        null
-    }
-
-    fun tuningChanged(tag: String): Boolean {
-        val base = baseTuning ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return selectedTuning.params[tag]?.value != base.params[tag]?.value
-    }
-
-    fun profileChanged(tag: String): Boolean {
-        val base = baseProfile ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return selectedProfile?.params?.get(tag)?.value != base.params[tag]?.value
-    }
-
-    fun endpointChanged(tag: String): Boolean {
-        val base = baseEndpoint ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return ep?.params?.get(tag)?.value != base.params[tag]?.value
-    }
-
-    val hasVirtualizerChanges =
-        endpointChanged(ST_TAG_VIRTUALIZER_ENABLE) ||
-            endpointChanged(ST_TAG_VIRTUALIZER_START_BAND) ||
-            endpointChanged(ST_TAG_HEADPHONE_DISTANCE) ||
-            profileChanged(ST_TAG_HEADPHONE_MODE) ||
-            profileChanged(ST_TAG_HEADPHONE_LR_ANGLE) ||
-            tuningChanged(ST_TAG_SPEAKER_MODE) ||
-            tuningChanged(ST_TAG_HEIGHT_FILTER_MODE) ||
-            tuningChanged(ST_TAG_SPEAKER_START_BIN) ||
-            tuningChanged(ST_TAG_FRONT_ANGLE) ||
-            tuningChanged(ST_TAG_HEIGHT_ANGLE) ||
-            tuningChanged(ST_TAG_SURROUND_ANGLE)
-
-    val hasDecoderChanges =
-        endpointChanged(ST_TAG_SURROUND_DECODER_ENABLE) ||
-            endpointChanged(ST_TAG_SURROUND_BOOST) ||
-            profileChanged(ST_TAG_DIFFUSE_TO_FRONT)
-
-    fun restoreVirtualizerFromBase() {
-        val tuningName = selectedTuning.name
-        val base = baseTuning
-        if (base != null) {
-            listOf(
-                ST_TAG_SPEAKER_MODE,
-                ST_TAG_HEIGHT_FILTER_MODE,
-                ST_TAG_SPEAKER_START_BIN,
-                ST_TAG_FRONT_ANGLE,
-                ST_TAG_HEIGHT_ANGLE,
-                ST_TAG_SURROUND_ANGLE
-            ).forEach { tag ->
-                base.params[tag]?.value?.let { baseValue ->
-                    if (selectedTuning.params[tag]?.value != baseValue) {
-                        controller.updateTuningParam(tuningName, tag, baseValue)
-                    }
-                }
-            }
-        }
-
-        if (selectedProfile != null) {
-            val baseProf = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-            if (baseProf != null) {
-                listOf(
-                    ST_TAG_HEADPHONE_MODE,
-                    ST_TAG_HEADPHONE_LR_ANGLE
-                ).forEach { tag ->
-                    baseProf.params[tag]?.value?.let { baseValue ->
-                        if (selectedProfile.params[tag]?.value != baseValue) {
-                            controller.updateProfileParam(selectedProfile.id, tag, baseValue)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (selectedProfile != null && ep != null) {
-            val baseEp = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-                ?.endpoints?.get(ep.endpointId)
-            if (baseEp != null) {
-                listOf(
-                    ST_TAG_VIRTUALIZER_START_BAND,
-                    ST_TAG_HEADPHONE_DISTANCE
-                ).forEach { tag ->
-                    baseEp.params[tag]?.value?.let { baseValue ->
-                        if (ep.params[tag]?.value != baseValue) {
-                            controller.updateProfileEndpointParam(
-                                selectedProfile.id,
-                                ep.endpointId,
-                                tag,
-                                baseValue
-                            )
-                        }
-                    }
-                }
-                baseEp.params[ST_TAG_VIRTUALIZER_ENABLE]?.value?.let { baseValue ->
-                    if (ep.params[ST_TAG_VIRTUALIZER_ENABLE]?.value != baseValue) {
-                        controller.updateProfileEndpointParam(
-                            selectedProfile.id,
-                            ep.endpointId,
-                            ST_TAG_VIRTUALIZER_ENABLE,
-                            baseValue
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    fun restoreDecoderFromBase() {
-        if (selectedProfile != null) {
-            val baseProf = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-            if (baseProf != null) {
-                listOf(
-                    ST_TAG_DIFFUSE_TO_FRONT
-                ).forEach { tag ->
-                    baseProf.params[tag]?.value?.let { baseValue ->
-                        if (selectedProfile.params[tag]?.value != baseValue) {
-                            controller.updateProfileParam(selectedProfile.id, tag, baseValue)
-                        }
-                    }
-                }
-            }
-        }
-
-        if (selectedProfile != null && ep != null) {
-            val baseEp = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-                ?.endpoints?.get(ep.endpointId)
-            if (baseEp != null) {
-                listOf(
-                    ST_TAG_SURROUND_BOOST
-                ).forEach { tag ->
-                    baseEp.params[tag]?.value?.let { baseValue ->
-                        if (ep.params[tag]?.value != baseValue) {
-                            controller.updateProfileEndpointParam(
-                                selectedProfile.id,
-                                ep.endpointId,
-                                tag,
-                                baseValue
-                            )
-                        }
-                    }
-                }
-                baseEp.params[ST_TAG_SURROUND_DECODER_ENABLE]?.value?.let { baseValue ->
-                    if (ep.params[ST_TAG_SURROUND_DECODER_ENABLE]?.value != baseValue) {
-                        controller.updateProfileEndpointParam(
-                            selectedProfile.id,
-                            ep.endpointId,
-                            ST_TAG_SURROUND_DECODER_ENABLE,
-                            baseValue
-                        )
-                    }
-                }
-            }
-        }
-    }
+    val diff = DaxBaseDiff(controller, selectedTuning, baseTuning, selectedProfile, ep)
+    val virtualizerReset = DaxBaseReset(
+        diff.tuningParam(ST_TAG_SPEAKER_MODE),
+        diff.tuningParam(ST_TAG_HEIGHT_FILTER_MODE),
+        diff.tuningParam(ST_TAG_SPEAKER_START_BIN),
+        diff.tuningParam(ST_TAG_FRONT_ANGLE),
+        diff.tuningParam(ST_TAG_HEIGHT_ANGLE),
+        diff.tuningParam(ST_TAG_SURROUND_ANGLE),
+        diff.profileParam(ST_TAG_HEADPHONE_MODE),
+        diff.profileParam(ST_TAG_HEADPHONE_LR_ANGLE),
+        diff.endpointParam(ST_TAG_VIRTUALIZER_START_BAND),
+        diff.endpointParam(ST_TAG_HEADPHONE_DISTANCE),
+        enable = diff.endpointParam(ST_TAG_VIRTUALIZER_ENABLE, "false")
+    )
+    val decoderReset = DaxBaseReset(
+        diff.profileParam(ST_TAG_DIFFUSE_TO_FRONT),
+        diff.endpointParam(ST_TAG_SURROUND_BOOST),
+        enable = diff.endpointParam(ST_TAG_SURROUND_DECODER_ENABLE, "false")
+    )
 
     @Composable
     fun stageBinValueText(bin: Int): String {
@@ -319,8 +172,8 @@ fun StageSection(
             } else {
                 null
             },
-            canReset = hasVirtualizerChanges && !stageLocked,
-            onReset = { if (!stageLocked) restoreVirtualizerFromBase() },
+            canReset = virtualizerReset.changed && !stageLocked,
+            onReset = virtualizerReset::restore,
             isLocked = stageLocked,
             onLockToggle = { stageLocked = it }
         )
@@ -586,39 +439,23 @@ fun StageSection(
         }
     }
 
-    DaxSectionCard(shape = DaxShapeTokens.card) {
-        EqualizerCardHeader(
-            title = stringResource(R.string.stage_decoder_title),
-            checked = decoderEnabled,
-            onCheckedChange = if (ep != null && selectedProfile != null) {
-                { next ->
-                    controller.updateProfileEndpointParam(
-                        selectedProfile.id,
-                        ep.endpointId,
-                        ST_TAG_SURROUND_DECODER_ENABLE,
-                        next.toString()
-                    )
-                }
-            } else {
-                null
-            },
-            canReset = hasDecoderChanges && !decoderLocked,
-            onReset = { if (!decoderLocked) restoreDecoderFromBase() },
-            isLocked = decoderLocked,
-            onLockToggle = { decoderLocked = it }
-        )
-
-        Spacer(Modifier.height(4.dp))
-
+    DaxCollapsibleSectionCard(
+        title = stringResource(R.string.stage_decoder_title),
+        checked = decoderEnabled,
+        onCheckedChange = if (ep != null && selectedProfile != null) {
+            { next -> controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, ST_TAG_SURROUND_DECODER_ENABLE, next.toString()) }
+        } else null,
+        canReset = decoderReset.changed,
+        onReset = decoderReset::restore
+    ) {
         DaxSliderRow(
             label = stringResource(R.string.stage_surround_boost),
             valueText = DaxScale.formatDb(surroundBoost),
             value = surroundBoost,
             minRaw = 0,
             maxRaw = 96,
-            enabled = !decoderLocked,
+            enabled = ep != null && selectedProfile != null,
             onChanged = { value ->
-                if (decoderLocked) return@DaxSliderRow
                 if (ep != null && selectedProfile != null) {
                     controller.updateProfileEndpointParam(
                         selectedProfile.id,
@@ -636,9 +473,8 @@ fun StageSection(
             value = diffuseToFront,
             minRaw = 0,
             maxRaw = 8,
-            enabled = !decoderLocked,
+            enabled = selectedProfile != null,
             onChanged = { value ->
-                if (decoderLocked) return@DaxSliderRow
                 if (selectedProfile != null) {
                     controller.updateProfileParam(
                         selectedProfile.id,
@@ -648,5 +484,25 @@ fun StageSection(
                 }
             }
         )
+    }
+
+    if (selectedProfile != null) {
+        val enableTag = "reverb-suppression-enable"
+        val amountTag = "reverb-suppression-amount"
+        val reverbReset = DaxBaseReset(diff.profileParam(amountTag, "0"), enable = diff.profileParam(enableTag, "false"))
+        DaxCollapsibleSectionCard(
+            title = stringResource(R.string.tuner_reverb_suppression),
+            checked = selectedProfile.getBool(enableTag),
+            onCheckedChange = { controller.updateProfileParam(selectedProfile.id, enableTag, it.toString()) },
+            canReset = reverbReset.changed,
+            onReset = reverbReset::restore
+        ) {
+            TunerSliderParamRow(
+                label = stringResource(R.string.tuner_suppression_amount),
+                rawValue = selectedProfile.getInt(amountTag),
+                minRaw = 0, maxRaw = 16, unit = ParamUnit.INTEGER,
+                onChanged = { controller.updateProfileParam(selectedProfile.id, amountTag, it.toString()) }
+            )
+        }
     }
 }

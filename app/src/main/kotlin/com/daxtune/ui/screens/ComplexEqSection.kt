@@ -34,7 +34,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -71,6 +70,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
@@ -87,6 +87,7 @@ import com.daxtune.state.DaxTuneController
 import com.daxtune.ui.charts.ComplexEqEditorCanvas
 import com.daxtune.ui.charts.EqualizerCardHeader
 import com.daxtune.ui.charts.rememberComplexEqRightColor
+import com.daxtune.ui.components.BoolParamRow
 import com.daxtune.ui.components.DaxIcons
 import com.daxtune.ui.components.DaxPredictiveModalSheet
 import com.daxtune.ui.components.DaxSectionCard
@@ -123,7 +124,7 @@ fun ComplexEqSection(
 
     val storedState = controller.getComplexEqState(tuningName)
     var state by remember(tuningName) { mutableStateOf(storedState) }
-    var lastLiveIpcMs by remember { mutableStateOf(0L) }
+    val lastLiveIpcMs = remember { LongArray(1) }
     LaunchedEffect(storedState) {
         state = storedState
     }
@@ -202,8 +203,8 @@ fun ComplexEqSection(
             )
         } else if (sendLive) {
             val now = System.currentTimeMillis()
-            if (now - lastLiveIpcMs >= 33L) {
-                lastLiveIpcMs = now
+            if (now - lastLiveIpcMs[0] >= 33L) {
+                lastLiveIpcMs[0] = now
                 val fastCompiled = ComplexEqEngine.compile(next, oemLeftRaw, oemRightRaw)
                 controller.sendComplexEqLiveFast(
                     tuningName = tuningName,
@@ -270,6 +271,7 @@ fun ComplexEqSection(
                 rightPhaseDeg = compiled.rightPhaseDeg,
                 oemLeftDb = if (state.baseMode == ComplexEqBaseMode.OVERLAY_OEM) oemLeftDb else emptyList(),
                 oemRightDb = if (state.baseMode == ComplexEqBaseMode.OVERLAY_OEM) oemRightDb else emptyList(),
+                showOemCurve = controller.showStockCurve,
                 mode = state.mode,
                 filters = state.filters,
                 selectedFilterId = selectedFilterId,
@@ -323,7 +325,7 @@ fun ComplexEqSection(
             )
 
             CeqClippingBanner(visible = showClippingWarning, enabled = !isLocked, onAuto = ::applyAutoPreamp)
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
 
             if (state.mode == ComplexEqEditMode.PARAMETRIC) {
                 Row(
@@ -401,7 +403,7 @@ fun ComplexEqSection(
                     if (state.filters.size < ComplexEqEngine.MAX_FILTERS) {
                         val pressInteractionSource = remember { MutableInteractionSource() }
                         val isPressed by pressInteractionSource.collectIsPressedAsState()
-                        val pressScale by animateFloatAsState(
+                        val pressScaleState = animateFloatAsState(
                             targetValue = if (isPressed) 0.90f else 1f,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
                             label = "addFilterPressScale"
@@ -411,8 +413,9 @@ fun ComplexEqSection(
                                 .size(36.dp)
                                 .clip(CircleShape)
                                 .graphicsLayer {
-                                    scaleX = if (isPressed) pressScale else 1f
-                                    scaleY = if (isPressed) pressScale else 1f
+                                    scaleX = pressScaleState.value
+                                    scaleY = pressScaleState.value
+                                    alpha = if (isLocked) 0.45f else 1f
                                 }
                                 .clickable(
                                     enabled = !isLocked,
@@ -500,7 +503,7 @@ fun ComplexEqSection(
                         )
                         val pressInteractionSource = remember { MutableInteractionSource() }
                         val isPressed by pressInteractionSource.collectIsPressedAsState()
-                        val pressScale by animateFloatAsState(
+                        val pressScaleState = animateFloatAsState(
                             targetValue = if (isPressed) 0.90f else 1f,
                             animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
                             label = "channelPressScale"
@@ -510,8 +513,9 @@ fun ComplexEqSection(
                                 .height(34.dp)
                                 .clip(CircleShape)
                                 .graphicsLayer {
-                                    scaleX = if (isPressed) pressScale else 1f
-                                    scaleY = if (isPressed) pressScale else 1f
+                                    scaleX = pressScaleState.value
+                                    scaleY = pressScaleState.value
+                                    alpha = if (isLocked) 0.45f else 1f
                                 }
                                 .clickable(
                                     enabled = !isLocked,
@@ -589,7 +593,7 @@ fun ComplexEqSection(
                         if (state.filters.size > 1) {
                             val pressInteractionSource = remember { MutableInteractionSource() }
                             val isPressed by pressInteractionSource.collectIsPressedAsState()
-                            val pressScale by animateFloatAsState(
+                            val pressScaleState = animateFloatAsState(
                                 targetValue = if (isPressed) 0.90f else 1f,
                                 animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
                                 label = "deletePressScale"
@@ -599,8 +603,9 @@ fun ComplexEqSection(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .graphicsLayer {
-                                        scaleX = if (isPressed) pressScale else 1f
-                                        scaleY = if (isPressed) pressScale else 1f
+                                        scaleX = pressScaleState.value
+                                        scaleY = pressScaleState.value
+                                        alpha = if (isLocked) 0.45f else 1f
                                     }
                                     .clickable(
                                         enabled = !isLocked,
@@ -626,7 +631,7 @@ fun ComplexEqSection(
                             }
                         }
                     }
-                    HorizontalDivider()
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
 
                     val minLogF = ln(ComplexEqEngine.MIN_FREQ_HZ.toDouble()).toFloat()
                     val maxLogF = ln(ComplexEqEngine.MAX_FREQ_HZ.toDouble()).toFloat()
@@ -795,7 +800,7 @@ fun ComplexEqSection(
                     style = DaxTextStyles.monoLabelSmall,
                     color = summaryColor,
                     maxLines = 1,
-                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis
                 )
                 Icon(DaxIcons.ChevronDown, contentDescription = null, modifier = Modifier.size(18.dp), tint = summaryColor)
             }
@@ -893,15 +898,25 @@ private fun PeqSliderRow(
     onValueChange: (Float) -> Unit,
     onValueChangeFinished: () -> Unit
 ) {
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = label, style = MaterialTheme.typography.bodySmall)
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             Text(
                 text = valueText,
-                style = DaxTextStyles.numericLabelMedium
+                style = DaxTextStyles.numericLabelMedium,
+                maxLines = 1,
+                softWrap = false
             )
         }
         ExpressiveSlider(
@@ -1022,25 +1037,25 @@ private fun DspSettingsSheet(
             )
 
             if (hasOemCurve || state.baseMode == ComplexEqBaseMode.OVERLAY_OEM) {
-                DspSettingSwitchRow(
+                BoolParamRow(
                     label = stringResource(R.string.ceq_base_oem),
                     checked = state.baseMode == ComplexEqBaseMode.OVERLAY_OEM,
                     enabled = !isLocked,
-                    onCheckedChange = { checked ->
+                    onChecked = { checked ->
                         val mode = if (checked) ComplexEqBaseMode.OVERLAY_OEM else ComplexEqBaseMode.FLAT
                         onUpdate(state.copy(baseMode = mode), true)
                     }
                 )
-                HorizontalDivider()
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
             }
 
-            DspSettingSwitchRow(
+            BoolParamRow(
                 label = stringResource(R.string.ceq_phase_chip),
                 checked = showPhaseCurve,
                 enabled = true,
-                onCheckedChange = onPhaseCurveChange
+                onChecked = onPhaseCurveChange
             )
-            HorizontalDivider()
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
 
             Column {
                 Row(
@@ -1094,31 +1109,6 @@ private fun DspSettingsSheet(
     }
 }
 
-@Composable
-private fun DspSettingSwitchRow(
-    label: String,
-    checked: Boolean,
-    enabled: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val haptics = rememberDaxHaptics()
-    Row(
-        modifier = Modifier.fillMaxWidth().toggleable(
-            value = checked,
-            enabled = enabled,
-            role = Role.Switch
-        ) { next ->
-            haptics.toggle(next)
-            onCheckedChange(next)
-        },
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        Switch(checked = checked, enabled = enabled, onCheckedChange = null)
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AutoEqImportExportSheet(
@@ -1146,6 +1136,7 @@ private fun AutoEqImportExportSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)

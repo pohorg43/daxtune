@@ -35,16 +35,14 @@ import com.daxtune.core.model.DaxScale
 import com.daxtune.core.model.DaxTuning
 import com.daxtune.core.model.ProfileEndpoint
 import com.daxtune.state.DaxTuneController
-import com.daxtune.ui.charts.EqualizerCardHeader
 import com.daxtune.ui.charts.VirtualBassCompressorCanvas
 import com.daxtune.ui.charts.VirtualBassHarmonicsCanvas
 import com.daxtune.ui.charts.VirtualBassSpectrumCanvas
+import com.daxtune.ui.components.DaxCollapsibleSectionCard
 import com.daxtune.ui.components.DaxFineValuesSection
-import com.daxtune.ui.components.DaxSectionCard
 import com.daxtune.ui.components.DaxSliderRow
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.rememberDaxHaptics
-import com.daxtune.ui.theme.DaxShapeTokens
 import com.daxtune.ui.theme.DaxTextStyles
 import java.util.Locale
 
@@ -123,112 +121,22 @@ fun VirtualBassSection(
     val hybgains = selectedTuning.getIntList(VB_TAG_HYB)
     val compressor = selectedTuning.getIntList(VB_TAG_COMP)
 
-    val baseEndpoint = if (ep != null && selectedProfile != null) {
-        controller.baseDocument?.profiles?.firstOrNull { it.id == selectedProfile.id }
-            ?.endpoints?.get(ep.endpointId)
-    } else {
-        null
-    }
-
-    fun tuningParamChanged(tag: String): Boolean {
-        val base = baseTuning ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return selectedTuning.params[tag]?.value != base.params[tag]?.value
-    }
-
-    fun tuningAttrChanged(tag: String, keys: List<String>, fallbacks: List<Int>): Boolean {
-        val base = baseTuning ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return keys.indices.any { index ->
-            selectedTuning.getAttrInt(tag, keys[index], fallbacks[index]) !=
-                base.getAttrInt(tag, keys[index], fallbacks[index])
-        }
-    }
-
-    val endpointChanged = baseEndpoint != null && ep != null &&
-        ep.getBool(VB_TAG_ENDPOINT) != baseEndpoint.getBool(VB_TAG_ENDPOINT)
-
-    val hasVbChanges = endpointChanged || (baseTuning != null && (
-        tuningParamChanged(VB_TAG_MODE) ||
-            tuningParamChanged(VB_TAG_OVERALL) ||
-            tuningParamChanged(VB_TAG_SLOPE) ||
-            tuningParamChanged(VB_TAG_ROLLOFF) ||
-            tuningParamChanged(VB_TAG_BLEND) ||
-            tuningParamChanged(VB_TAG_MIX_FREQ) ||
-            tuningParamChanged(VB_TAG_HARM) ||
-            tuningParamChanged(VB_TAG_HYB) ||
-            tuningParamChanged(VB_TAG_COMP) ||
-            tuningAttrChanged(VB_TAG_SRC, VB_SRC_KEYS, VB_SRC_FALLBACKS) ||
-            tuningAttrChanged(VB_TAG_MIX, VB_MIX_KEYS, VB_MIX_FALLBACKS) ||
-            tuningAttrChanged(VB_TAG_SUB, VB_SUB_KEYS, VB_SUB_FALLBACKS)
-        ))
-
-    fun restoreAllVbFromBaseTuning() {
-        val tuningName = selectedTuning.name
-        val base = baseTuning
-        if (base != null) {
-            // Scalar tuning params first (mode/basic) via the plain scalar setter.
-            listOf(VB_TAG_MODE, VB_TAG_OVERALL, VB_TAG_SLOPE, VB_TAG_ROLLOFF, VB_TAG_BLEND)
-                .forEach { tag ->
-                    base.params[tag]?.value?.let { baseValue ->
-                        if (selectedTuning.params[tag]?.value != baseValue) {
-                            controller.updateTuningParam(tuningName, tag, baseValue)
-                        }
-                    }
-                }
-
-            // Attribute params (src/mix frequencies, subgains) restored atomically,
-            // preserving the exact base attribute values and wire order.
-            fun restoreAttrs(tag: String, keys: List<String>, fallbacks: List<Int>) {
-                if (!base.params.containsKey(tag)) return
-                val baseValues = keys.mapIndexed { index, key ->
-                    base.getAttrInt(tag, key, fallbacks[index])
-                }
-                val currentValues = keys.mapIndexed { index, key ->
-                    selectedTuning.getAttrInt(tag, key, fallbacks[index])
-                }
-                if (currentValues != baseValues) {
-                    controller.updateTuningAttrParam(
-                        tuningName,
-                        tag,
-                        vbOrderedAttrs(keys, baseValues),
-                        baseValues.toIntArray()
-                    )
-                }
-            }
-            restoreAttrs(VB_TAG_SRC, VB_SRC_KEYS, VB_SRC_FALLBACKS)
-            restoreAttrs(VB_TAG_MIX, VB_MIX_KEYS, VB_MIX_FALLBACKS)
-            restoreAttrs(VB_TAG_SUB, VB_SUB_KEYS, VB_SUB_FALLBACKS)
-
-            // Int-array params restored only when the base array has the expected size.
-            fun restoreArray(tag: String, expectedSize: Int) {
-                val baseValues = base.getIntList(tag)
-                if (baseValues.size != expectedSize) return
-                if (selectedTuning.getIntList(tag) != baseValues) {
-                    controller.updateTuningIntArrayParam(tuningName, tag, baseValues)
-                }
-            }
-            restoreArray(VB_TAG_MIX_FREQ, 2)
-            restoreArray(VB_TAG_HARM, 4)
-            restoreArray(VB_TAG_HYB, 6)
-            restoreArray(VB_TAG_COMP, 7)
-        }
-
-        // Endpoint master switch is restored LAST, after every tuning param.
-        if (selectedProfile != null && ep != null) {
-            val baseEp = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-                ?.endpoints?.get(ep.endpointId) ?: return
-            if (ep.getBool(VB_TAG_ENDPOINT) != baseEp.getBool(VB_TAG_ENDPOINT)) {
-                controller.updateProfileEndpointParam(
-                    selectedProfile.id,
-                    ep.endpointId,
-                    VB_TAG_ENDPOINT,
-                    baseEp.getBool(VB_TAG_ENDPOINT).toString()
-                )
-            }
-        }
-    }
+    val diff = DaxBaseDiff(controller, selectedTuning, baseTuning, selectedProfile, ep)
+    val reset = DaxBaseReset(
+        diff.tuningParam(VB_TAG_MODE),
+        diff.tuningParam(VB_TAG_OVERALL),
+        diff.tuningParam(VB_TAG_SLOPE),
+        diff.tuningParam(VB_TAG_ROLLOFF),
+        diff.tuningParam(VB_TAG_BLEND),
+        diff.tuningAttrs(VB_TAG_SRC, VB_SRC_KEYS, VB_SRC_FALLBACKS),
+        diff.tuningAttrs(VB_TAG_MIX, VB_MIX_KEYS, VB_MIX_FALLBACKS),
+        diff.tuningAttrs(VB_TAG_SUB, VB_SUB_KEYS, VB_SUB_FALLBACKS),
+        diff.tuningArray(VB_TAG_MIX_FREQ, 2),
+        diff.tuningArray(VB_TAG_HARM, 4),
+        diff.tuningArray(VB_TAG_HYB, 6),
+        diff.tuningArray(VB_TAG_COMP, 7),
+        enable = diff.endpointParam(VB_TAG_ENDPOINT, "false")
+    )
 
     fun writeSrc(low: Int, high: Int) {
         if (vbLocked) return
@@ -305,30 +213,17 @@ fun VirtualBassSection(
     }
     val effectiveBank = bankOptions.getOrNull(effectiveBankIndex)?.first
 
-    DaxSectionCard(shape = DaxShapeTokens.card) {
-        EqualizerCardHeader(
-            title = stringResource(R.string.vb_title),
-            checked = ep?.getBool(VB_TAG_ENDPOINT),
-            onCheckedChange = if (ep != null && selectedProfile != null) {
-                { next ->
-                    controller.updateProfileEndpointParam(
-                        selectedProfile.id,
-                        ep.endpointId,
-                        VB_TAG_ENDPOINT,
-                        next.toString()
-                    )
-                }
-            } else {
-                null
-            },
-            canReset = hasVbChanges && !vbLocked,
-            onReset = { restoreAllVbFromBaseTuning() },
-            isLocked = vbLocked,
-            onLockToggle = { vbLocked = it }
-        )
-
-        Spacer(Modifier.height(10.dp))
-
+    DaxCollapsibleSectionCard(
+        title = stringResource(R.string.vb_title),
+        checked = ep?.getBool(VB_TAG_ENDPOINT),
+        onCheckedChange = if (ep != null && selectedProfile != null) {
+            { next -> controller.updateProfileEndpointParam(selectedProfile.id, ep.endpointId, VB_TAG_ENDPOINT, next.toString()) }
+        } else null,
+        canReset = reset.changed && !vbLocked,
+        onReset = reset::restore,
+        isLocked = vbLocked,
+        onLockToggle = { vbLocked = it }
+    ) {
         ExpressiveConnectedToggleGroup(
             options = listOf(
                 stringResource(R.string.vb_mode_off),

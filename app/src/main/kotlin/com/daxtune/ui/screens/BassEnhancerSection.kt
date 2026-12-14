@@ -104,60 +104,15 @@ fun BassEnhancerSection(
     val extractionCutoffHz = selectedTuning.getInt(BE_TAG_EX_CUTOFF, 200)
         .coerceIn(BE_EX_MIN_HZ, BE_EX_MAX_HZ)
 
-    val baseEndpoint = if (ep != null && selectedProfile != null) {
-        controller.baseDocument?.profiles?.firstOrNull { it.id == selectedProfile.id }
-            ?.endpoints?.get(ep.endpointId)
-    } else {
-        null
-    }
-
-    fun tuningParamChanged(tag: String): Boolean {
-        val base = baseTuning ?: return false
-        if (!base.params.containsKey(tag)) return false
-        return selectedTuning.params[tag]?.value != base.params[tag]?.value
-    }
-
-    val endpointChanged = baseEndpoint != null && ep != null &&
-        ep.getBool(BE_TAG_ENABLE) != baseEndpoint.getBool(BE_TAG_ENABLE)
-
-    val hasBassChanges = endpointChanged || (baseTuning != null && (
-        tuningParamChanged(BE_TAG_BOOST) ||
-            tuningParamChanged(BE_TAG_CUTOFF) ||
-            tuningParamChanged(BE_TAG_WIDTH) ||
-            tuningParamChanged(BE_TAG_EX_ENABLE) ||
-            tuningParamChanged(BE_TAG_EX_CUTOFF)
-        ))
-
-    fun restoreAllBassFromBaseTuning() {
-        val tuningName = selectedTuning.name
-        val base = baseTuning
-        if (base != null) {
-            // Scalar tuning params first ...
-            listOf(BE_TAG_BOOST, BE_TAG_CUTOFF, BE_TAG_WIDTH, BE_TAG_EX_ENABLE, BE_TAG_EX_CUTOFF)
-                .forEach { tag ->
-                    base.params[tag]?.value?.let { baseValue ->
-                        if (selectedTuning.params[tag]?.value != baseValue) {
-                            controller.updateTuningParam(tuningName, tag, baseValue)
-                        }
-                    }
-                }
-        }
-
-        // Endpoint master switch is restored LAST, after every tuning param.
-        if (selectedProfile != null && ep != null) {
-            val baseEp = controller.baseDocument?.profiles
-                ?.firstOrNull { it.id == selectedProfile.id }
-                ?.endpoints?.get(ep.endpointId) ?: return
-            if (ep.getBool(BE_TAG_ENABLE) != baseEp.getBool(BE_TAG_ENABLE)) {
-                controller.updateProfileEndpointParam(
-                    selectedProfile.id,
-                    ep.endpointId,
-                    BE_TAG_ENABLE,
-                    baseEp.getBool(BE_TAG_ENABLE).toString()
-                )
-            }
-        }
-    }
+    val diff = DaxBaseDiff(controller, selectedTuning, baseTuning, selectedProfile, ep)
+    val reset = DaxBaseReset(
+        diff.tuningParam(BE_TAG_BOOST),
+        diff.tuningParam(BE_TAG_CUTOFF),
+        diff.tuningParam(BE_TAG_WIDTH),
+        diff.tuningParam(BE_TAG_EX_ENABLE),
+        diff.tuningParam(BE_TAG_EX_CUTOFF),
+        enable = diff.endpointParam(BE_TAG_ENABLE, "false")
+    )
 
     DaxSectionCard(
         shape = DaxShapeTokens.card,
@@ -178,8 +133,8 @@ fun BassEnhancerSection(
             } else {
                 null
             },
-            canReset = hasBassChanges && !bassLocked,
-            onReset = { restoreAllBassFromBaseTuning() },
+            canReset = reset.changed && !bassLocked,
+            onReset = reset::restore,
             isLocked = bassLocked,
             onLockToggle = { bassLocked = it }
         )

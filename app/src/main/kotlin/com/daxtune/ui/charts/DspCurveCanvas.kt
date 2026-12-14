@@ -1,14 +1,19 @@
 package com.daxtune.ui.charts
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -25,16 +30,18 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.ripple
 import com.daxtune.ui.components.ExpressiveActionButtonGroup
 import com.daxtune.ui.components.ExpressiveActionItem
 import com.daxtune.ui.components.ExpressiveButtonStyle
 import com.daxtune.ui.components.ExpressiveSlider
 import com.daxtune.ui.components.rememberDaxHaptics
+import com.daxtune.ui.components.rememberTapScaleState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,10 +64,14 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -102,7 +113,12 @@ fun DspCurveCanvas(
     onResetAll: (() -> Unit)? = null,
     showHeader: Boolean = true,
     externalLocked: Boolean? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showBaseCurve: Boolean = true,
+    companionPoints: List<CurvePoint> = emptyList(),
+    fillCorridorToCompanion: Boolean = false,
+    onSelectedBandChanged: ((Int) -> Unit)? = null,
+    dbFs: Boolean = false
 ) {
     if (workingPoints.isEmpty()) return
 
@@ -115,6 +131,8 @@ fun DspCurveCanvas(
     val isLocked = externalLocked ?: internalLocked
     var isDraggingNode by remember { mutableStateOf(false) }
     val safeIndex = selectedIndex.coerceIn(0, workingPoints.lastIndex)
+    val latestBandChanged by rememberUpdatedState(onSelectedBandChanged)
+    LaunchedEffect(safeIndex) { latestBandChanged?.invoke(safeIndex) }
     val selectedPoint = workingPoints[safeIndex]
     val baseSelectedPoint = basePoints.getOrNull(safeIndex)
 
@@ -265,6 +283,7 @@ fun DspCurveCanvas(
     }
 
     val basePath = remember { Path() }
+    val companionPath = remember { Path() }
     val linePath = remember { Path() }
     val fillPath = remember { Path() }
     val baseDash = remember(density) {
@@ -441,7 +460,7 @@ fun DspCurveCanvas(
                     )
 
                     // Base (Stock / Mod) dashed reference curve
-                    if (basePoints.size >= 2) {
+                    if (showBaseCurve && basePoints.size >= 2) {
                         basePath.rewind()
                         basePoints.forEachIndexed { idx, pt ->
                             val x = indexToX(idx, basePoints.size, w)
@@ -466,27 +485,43 @@ fun DspCurveCanvas(
                     // Active smooth curve + soft vertical gradient fill (driven by spring-animated Y!)
                     if (count >= 2) {
                         linePath.rewind()
-                        fillPath.rewind()
-                        val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
                         workingPoints.indices.forEach { idx ->
                             val x = indexToX(idx, count, w)
                             val y = rawToYFloat(animatedRawValueStates[idx].value, minRaw, maxRaw, h)
                             if (idx == 0) {
                                 linePath.moveTo(x, y)
-                                fillPath.moveTo(x, zeroY)
-                                fillPath.lineTo(x, y)
                             } else {
                                 val px = indexToX(idx - 1, count, w)
                                 val py = rawToYFloat(animatedRawValueStates[idx - 1].value, minRaw, maxRaw, h)
                                 val midX = (px + x) / 2f
                                 linePath.cubicTo(midX, py, midX, y, x, y)
-                                fillPath.cubicTo(midX, py, midX, y, x, y)
-                            }
-                            if (idx == workingPoints.lastIndex) {
-                                fillPath.lineTo(x, zeroY)
-                                fillPath.close()
                             }
                         }
+                        fillPath.rewind()
+                        fillPath.addPath(linePath)
+                        val hasCorridor = fillCorridorToCompanion && companionPoints.size == count
+                        if (hasCorridor) {
+                            // Return along the companion using the same cubic segments in reverse.
+                            var prevX = indexToX(count - 1, count, w)
+                            var prevY = rawToY(companionPoints.last().rawValue, minRaw, maxRaw, h)
+                            fillPath.lineTo(prevX, prevY)
+                            companionPath.rewind()
+                            companionPath.moveTo(prevX, prevY)
+                            for (idx in count - 2 downTo 0) {
+                                val x = indexToX(idx, count, w)
+                                val y = rawToY(companionPoints[idx].rawValue, minRaw, maxRaw, h)
+                                val midX = (prevX + x) / 2f
+                                fillPath.cubicTo(midX, prevY, midX, y, x, y)
+                                companionPath.cubicTo(midX, prevY, midX, y, x, y)
+                                prevX = x
+                                prevY = y
+                            }
+                        } else {
+                            val zeroY = rawToY(0.coerceIn(minRaw, maxRaw), minRaw, maxRaw, h)
+                            fillPath.lineTo(indexToX(count - 1, count, w), zeroY)
+                            fillPath.lineTo(indexToX(0, count, w), zeroY)
+                        }
+                        fillPath.close()
                         drawPath(
                             path = fillPath,
                             brush = disabledFillBrush,
@@ -497,6 +532,13 @@ fun DspCurveCanvas(
                             brush = activeFillBrush,
                             alpha = contentAlpha * activeMix
                         )
+                        if (hasCorridor) {
+                            drawPath(
+                                path = companionPath,
+                                color = effectiveAccent.copy(alpha = 0.45f * contentAlpha),
+                                style = Stroke(width = 1.5.dp.toPx(), cap = StrokeCap.Round)
+                            )
+                        }
                         drawPath(
                             path = linePath,
                             color = effectiveAccent.copy(alpha = contentAlpha),
@@ -577,9 +619,10 @@ fun DspCurveCanvas(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            val baseStr = baseSelectedPoint?.let { "  (${DaxScale.formatDb(it.rawValue)})" }.orEmpty()
+            fun formatLevel(raw: Int) = DaxScale.formatDb(raw) + if (dbFs) "FS" else ""
+            val baseStr = baseSelectedPoint?.let { "  (${formatLevel(it.rawValue)})" }.orEmpty()
             Text(
-                text = "${formatFreq(selectedPoint.frequencyHz)} Hz · ${DaxScale.formatDb(selectedPoint.rawValue)}$baseStr",
+                text = "${formatFreq(selectedPoint.frequencyHz)} Hz · ${formatLevel(selectedPoint.rawValue)}$baseStr",
                 style = DaxTextStyles.monoLabelLargeSemiBold,
                 maxLines = 1,
                 softWrap = false,
@@ -700,79 +743,16 @@ fun EqualizerCardHeader(
             text = title,
             style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold,
-            maxLines = 1,
+            maxLines = 2,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (onReset != null) {
-                CircularChartIconButton(
-                    active = false,
-                    enabled = canReset,
-                    onClick = {
-                        haptics.reset()
-                        onReset()
-                    }
-                ) { iconColor ->
-                    Canvas(modifier = Modifier.size(18.dp)) {
-                        val s = size.minDimension
-                        val sw = s * 0.115f
-                        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                        drawArc(
-                            color = iconColor,
-                            startAngle = -140f,
-                            sweepAngle = 290f,
-                            useCenter = false,
-                            topLeft = Offset(s * 0.16f, s * 0.16f),
-                            size = Size(s * 0.68f, s * 0.68f),
-                            style = stroke
-                        )
-                        val tip = Offset(s * 0.22f, s * 0.28f)
-                        val arrowPath = Path().apply {
-                            moveTo(tip.x + s * 0.02f, tip.y - s * 0.17f)
-                            lineTo(tip.x - s * 0.04f, tip.y + s * 0.04f)
-                            lineTo(tip.x + s * 0.19f, tip.y + s * 0.03f)
-                        }
-                        drawPath(arrowPath, color = iconColor, style = stroke)
-                    }
-                }
-            }
-            CircularChartIconButton(
-                active = isLocked,
-                enabled = true,
-                onClick = {
-                    val next = !isLocked
-                    haptics.toggle(next)
-                    onLockToggle(next)
-                }
-            ) { iconColor ->
-                Canvas(modifier = Modifier.size(18.dp)) {
-                    val w = size.width
-                    val h = size.height
-                    val sw = w * 0.115f
-                    val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    drawRoundRect(
-                        color = iconColor,
-                        topLeft = Offset(w * 0.20f, h * 0.47f),
-                        size = Size(w * 0.60f, h * 0.40f),
-                        cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
-                        style = stroke
-                    )
-                    val shackleLift = if (isLocked) 0f else -h * 0.07f
-                    drawArc(
-                        color = iconColor,
-                        startAngle = 180f,
-                        sweepAngle = if (isLocked) 180f else 140f,
-                        useCenter = false,
-                        topLeft = Offset(w * 0.30f, h * 0.18f + shackleLift),
-                        size = Size(w * 0.40f, h * 0.40f),
-                        style = stroke
-                    )
-                }
-            }
+            if (onReset != null) DaxResetIconButton(canReset, onReset)
+            DaxLockIconButton(isLocked, onLockToggle)
             if (checked != null && onCheckedChange != null) {
                 Switch(
                     checked = checked,
@@ -786,33 +766,177 @@ fun EqualizerCardHeader(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DaxResetIconButton(canReset: Boolean, onReset: () -> Unit) {
+    val haptics = rememberDaxHaptics()
+    var spinStep by remember { mutableIntStateOf(0) }
+    val rotationState = animateFloatAsState(
+        targetValue = spinStep * -360f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "resetRotation"
+    )
+    CircularChartIconButton(
+        active = false,
+        enabled = canReset,
+        description = stringResource(R.string.ov_reset_short),
+        onClick = {
+            spinStep++
+            haptics.reset()
+            onReset()
+        }
+    ) { iconColor ->
+        val arrowPath = remember { Path() }
+        Canvas(modifier = Modifier.size(16.dp).graphicsLayer { rotationZ = rotationState.value }) {
+            val color = iconColor.value
+            val s = size.minDimension
+            val sw = s * 0.115f
+            val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawArc(
+                color = color,
+                startAngle = -140f,
+                sweepAngle = 290f,
+                useCenter = false,
+                topLeft = Offset(s * 0.16f, s * 0.16f),
+                size = Size(s * 0.68f, s * 0.68f),
+                style = stroke
+            )
+            val tip = Offset(s * 0.22f, s * 0.28f)
+            arrowPath.apply {
+                reset()
+                // Keep the rounded tip within the 16 dp canvas throughout the rotation.
+                moveTo(tip.x + s * 0.02f, tip.y - s * 0.13f)
+                lineTo(tip.x - s * 0.04f, tip.y + s * 0.04f)
+                lineTo(tip.x + s * 0.19f, tip.y + s * 0.03f)
+            }
+            drawPath(arrowPath, color = color, style = stroke)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+internal fun DaxLockIconButton(isLocked: Boolean, onLockToggle: (Boolean) -> Unit) {
+    val haptics = rememberDaxHaptics()
+    val lockMix = animateFloatAsState(
+        targetValue = if (isLocked) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "lockShackle"
+    )
+    CircularChartIconButton(
+        active = isLocked,
+        enabled = true,
+        description = stringResource(if (isLocked) R.string.tuner_unlock else R.string.tuner_lock),
+        onClick = {
+            val next = !isLocked
+            haptics.toggle(next)
+            onLockToggle(next)
+        }
+    ) { iconColor ->
+        Canvas(modifier = Modifier.size(16.dp)) {
+            val p = lockMix.value.coerceIn(0f, 1f)
+            val color = iconColor.value
+            val w = size.width
+            val h = size.height
+            val sw = w * 0.115f
+            val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * 0.20f, h * 0.47f),
+                size = Size(w * 0.60f, h * 0.40f),
+                cornerRadius = CornerRadius(w * 0.14f, w * 0.14f),
+                style = stroke
+            )
+            // Keep the left leg seated as the free end swings down to the body.
+            val shackleTop = h * (0.11f + 0.07f * p)
+            val shackleHeight = h * (0.40f + 0.18f * p)
+            drawLine(
+                color = color,
+                start = Offset(w * 0.30f, h * 0.47f),
+                end = Offset(w * 0.30f, shackleTop + shackleHeight * 0.5f),
+                strokeWidth = sw,
+                cap = StrokeCap.Round
+            )
+            drawArc(
+                color = color,
+                startAngle = 180f,
+                sweepAngle = 140f + 40f * p,
+                useCenter = false,
+                topLeft = Offset(w * 0.30f, shackleTop),
+                size = Size(w * 0.40f, shackleHeight),
+                style = stroke
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun CircularChartIconButton(
     active: Boolean,
     enabled: Boolean,
+    description: String,
     onClick: () -> Unit,
-    icon: @Composable (Color) -> Unit
+    icon: @Composable (State<Color>) -> Unit
 ) {
-    val container = if (active) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
-    val border = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    val iconColor = when {
-        !enabled -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
-        active -> MaterialTheme.colorScheme.onPrimaryContainer
-        else -> MaterialTheme.colorScheme.onSurface
-    }
-    Surface(
-        onClick = onClick,
-        enabled = enabled,
-        shape = CircleShape,
-        color = container,
-        border = BorderStroke(1.dp, border),
-        modifier = Modifier.size(40.dp)
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScaleState = rememberTapScaleState(interactionSource, pressedScale = 0.88f)
+    val colors = MaterialTheme.colorScheme
+    val fadeSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>()
+    val activeAlpha = animateFloatAsState(
+        targetValue = if (active) 1f else 0f,
+        animationSpec = fadeSpec,
+        label = "chartButtonActive"
+    )
+    val outlineAlpha = animateFloatAsState(
+        targetValue = when {
+            active -> 0f
+            enabled -> 1f
+            else -> 0.35f
+        },
+        animationSpec = fadeSpec,
+        label = "chartButtonOutline"
+    )
+    val iconColor = animateColorAsState(
+        targetValue = when {
+            !enabled -> colors.onSurface.copy(alpha = 0.35f)
+            active -> colors.onPrimaryContainer
+            else -> colors.onSurface
+        },
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "chartButtonIcon"
+    )
+    Box(
+        modifier = Modifier
+            .size(32.dp)
+            .graphicsLayer {
+                val s = pressScaleState.value.coerceAtMost(1f)
+                scaleX = s
+                scaleY = s
+            }
+            .clip(CircleShape)
+            .semantics { contentDescription = description }
+            .clickable(
+                enabled = enabled,
+                role = Role.Button,
+                interactionSource = interactionSource,
+                indication = ripple(bounded = true),
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.Center
-        ) {
-            icon(iconColor)
-        }
+        // Fade the two fixed-size backgrounds on their layers without recomposing the button.
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = outlineAlpha.value }
+                .border(1.dp, colors.outlineVariant, CircleShape)
+        )
+        Box(
+            Modifier.matchParentSize()
+                .graphicsLayer { alpha = activeAlpha.value }
+                .background(colors.primaryContainer, CircleShape)
+                .border(1.dp, colors.primary, CircleShape)
+        )
+        icon(iconColor)
     }
 }

@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -14,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -25,8 +25,6 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
@@ -56,21 +54,31 @@ import androidx.compose.ui.unit.dp
 import com.daxtune.R
 import com.daxtune.core.model.SemanticPatch
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.DaxPredictiveModalSheet
+import com.daxtune.ui.components.DaxSectionCard
 import com.daxtune.ui.components.ExpressiveActionButtonGroup
 import com.daxtune.ui.components.ExpressiveActionItem
-import com.daxtune.ui.components.DaxPredictiveModalSheet
 import com.daxtune.ui.components.ExpressiveButtonStyle
+import com.daxtune.ui.components.rememberDaxHaptics
 import com.daxtune.ui.components.rememberDaxSheetDismiss
+import com.daxtune.ui.theme.DaxDimens
+import com.daxtune.ui.theme.LocalDaxAdaptiveLayout
+import com.daxtune.ui.theme.DaxShapeTokens
+import com.daxtune.ui.theme.DaxTextStyles
+
+private const val DIFF_PREVIEW_LIMIT = 40
 
 @Composable
 fun PresetsScreen(controller: DaxTuneController) {
     val context = LocalContext.current
+    val haptics = rememberDaxHaptics()
     val diff = controller.currentDiff
     val currentDevice = controller.currentDeviceLabel
     val currentDax = controller.env?.daxVersion.orEmpty()
 
     var showSaveDialog by rememberSaveable { mutableStateOf(false) }
     var showImportDialog by rememberSaveable { mutableStateOf(false) }
+    var pendingDeleteName by rememberSaveable { mutableStateOf<String?>(null) }
     val presetNameState = rememberTextFieldState(initialText = "")
     val importJsonState = rememberTextFieldState(initialText = "")
 
@@ -138,6 +146,7 @@ fun PresetsScreen(controller: DaxTuneController) {
             confirmButton = {
                 Button(
                     onClick = {
+                        haptics.click()
                         controller.saveCurrentAsPreset(presetNameState.text.toString())
                         presetNameState.setTextAndPlaceCursorAtEnd("")
                         showSaveDialog = false
@@ -146,7 +155,35 @@ fun PresetsScreen(controller: DaxTuneController) {
                 ) { Text(stringResource(R.string.action_save)) }
             },
             dismissButton = {
-                TextButton(onClick = { showSaveDialog = false }) { Text(stringResource(R.string.action_cancel)) }
+                TextButton(onClick = {
+                    haptics.click()
+                    showSaveDialog = false
+                }) { Text(stringResource(R.string.action_cancel)) }
+            }
+        )
+    }
+
+    val toDelete = pendingDeleteName?.let { name -> controller.savedPresets.firstOrNull { it.name == name } }
+    if (toDelete != null) {
+        val cancelDelete = {
+            haptics.click()
+            pendingDeleteName = null
+        }
+        AlertDialog(
+            onDismissRequest = cancelDelete,
+            shape = MaterialTheme.shapes.extraLarge,
+            title = {
+                Text(stringResource(R.string.preset_delete_title, toDelete.name), fontWeight = FontWeight.Bold)
+            },
+            confirmButton = {
+                Button(onClick = {
+                    haptics.reset()
+                    pendingDeleteName = null
+                    controller.deletePreset(toDelete)
+                }) { Text(stringResource(R.string.action_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = cancelDelete) { Text(stringResource(R.string.action_cancel)) }
             }
         )
     }
@@ -208,154 +245,219 @@ fun PresetsScreen(controller: DaxTuneController) {
         )
     }
 
+    val exportCurrentDiff = {
+        haptics.click()
+        exportCandidate = diff
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = DaxDimens.screenHorizontal, vertical = DaxDimens.screenVertical),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        ExpressiveActionButtonGroup(
-            items = listOf(
-                ExpressiveActionItem(
-                    label = stringResource(R.string.preset_save_title),
-                    style = ExpressiveButtonStyle.FILLED,
-                    enabled = diff.entries.isNotEmpty(),
-                    onClick = { showSaveDialog = true }
-                ),
-                ExpressiveActionItem(
-                    label = stringResource(R.string.action_import),
-                    style = ExpressiveButtonStyle.OUTLINED,
-                    onClick = { showImportDialog = true }
-                )
-            ),
-            height = 46.dp
-        )
-
-        // Current Pending Diff Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = stringResource(R.string.diff_section_title, diff.entries.size),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+        if (LocalDaxAdaptiveLayout.current.isExpandedWidth) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Column(modifier = Modifier.weight(0.46f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    PresetActionsAndDiff(
+                        diff = diff,
+                        onSave = { showSaveDialog = true },
+                        onImport = { showImportDialog = true },
+                        onExport = exportCurrentDiff
                     )
-                    if (diff.entries.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = { exportCandidate = diff },
-                            shape = RoundedCornerShape(50)
-                        ) {
-                            Text(stringResource(R.string.action_export))
-                        }
+                }
+                Column(modifier = Modifier.weight(0.54f), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                    SavedPresetsCard(
+                        controller = controller,
+                        currentDevice = currentDevice,
+                        currentDax = currentDax,
+                        onImportPreview = { importPreview = it },
+                        onExport = { exportCandidate = it },
+                        onDelete = { pendingDeleteName = it }
+                    )
+                }
+            }
+        } else {
+            PresetActionsAndDiff(
+                diff = diff,
+                onSave = { showSaveDialog = true },
+                onImport = { showImportDialog = true },
+                onExport = exportCurrentDiff
+            )
+            SavedPresetsCard(
+                controller = controller,
+                currentDevice = currentDevice,
+                currentDax = currentDax,
+                onImportPreview = { importPreview = it },
+                onExport = { exportCandidate = it },
+                onDelete = { pendingDeleteName = it }
+            )
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+}
+
+@Composable
+private fun PresetActionsAndDiff(
+    diff: SemanticPatch,
+    onSave: () -> Unit,
+    onImport: () -> Unit,
+    onExport: () -> Unit
+) {
+    ExpressiveActionButtonGroup(
+        items = listOf(
+            ExpressiveActionItem(
+                label = stringResource(R.string.preset_save_title),
+                style = ExpressiveButtonStyle.FILLED,
+                enabled = diff.entries.isNotEmpty(),
+                onClick = onSave
+            ),
+            ExpressiveActionItem(
+                label = stringResource(R.string.action_import),
+                style = ExpressiveButtonStyle.OUTLINED,
+                onClick = onImport
+            )
+        ),
+        height = 46.dp
+    )
+
+    DaxSectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.diff_section_title, diff.entries.size),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (diff.entries.isNotEmpty()) {
+                    FilledTonalButton(
+                        onClick = onExport,
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(stringResource(R.string.action_export))
                     }
                 }
-                if (diff.entries.isEmpty()) {
+            }
+            if (diff.entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.diff_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                diff.entries.take(DIFF_PREVIEW_LIMIT).forEach { e ->
                     Text(
-                        text = stringResource(R.string.diff_empty),
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "${e.containerId}${if (e.subKey.isNotEmpty()) "/${e.subKey}" else ""}.${e.field}: ${e.oldValue ?: "?"} → ${e.newValue}",
+                        style = DaxTextStyles.monoLabelSmall
+                    )
+                }
+                val hiddenCount = diff.entries.size - DIFF_PREVIEW_LIMIT
+                if (hiddenCount > 0) {
+                    Text(
+                        text = stringResource(R.string.diff_more_count, hiddenCount),
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                } else {
-                    diff.entries.take(40).forEach { e ->
-                        Text(
-                            text = "${e.containerId}${if (e.subKey.isNotEmpty()) "/${e.subKey}" else ""}.${e.field}: ${e.oldValue ?: "?"} → ${e.newValue}",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontFamily = FontFamily.Monospace
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SavedPresetsCard(
+    controller: DaxTuneController,
+    currentDevice: String,
+    currentDax: String,
+    onImportPreview: (SemanticPatch) -> Unit,
+    onExport: (SemanticPatch) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    DaxSectionCard {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(
+                text = stringResource(R.string.saved_presets_title),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+            if (controller.savedPresets.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.saved_presets_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else {
+                controller.savedPresets.forEachIndexed { i, p ->
+                    if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = p.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val metaParts = listOfNotNull(
+                                    stringResource(R.string.preset_params_count, p.entries.size),
+                                    p.deviceModel.takeIf { it.isNotBlank() },
+                                    p.daxVersion.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                Text(
+                                    text = metaParts,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        ExpressiveActionButtonGroup(
+                            items = listOf(
+                                ExpressiveActionItem(
+                                    label = stringResource(R.string.action_apply),
+                                    style = ExpressiveButtonStyle.TONAL,
+                                    onClick = {
+                                        val mismatch = !p.isSchemaCompatible() ||
+                                            (p.deviceModel.isNotBlank() && currentDevice.isNotBlank() && !p.deviceModel.equals(currentDevice, true)) ||
+                                            (p.daxVersion.isNotBlank() && currentDax.isNotBlank() && !p.daxVersion.equals(currentDax, true))
+                                        if (mismatch) {
+                                            onImportPreview(p)
+                                        } else {
+                                            controller.applyPreset(p)
+                                        }
+                                    }
+                                ),
+                                ExpressiveActionItem(
+                                    label = stringResource(R.string.action_export),
+                                    style = ExpressiveButtonStyle.OUTLINED,
+                                    onClick = { onExport(p) }
+                                ),
+                                ExpressiveActionItem(
+                                    label = stringResource(R.string.action_delete),
+                                    style = ExpressiveButtonStyle.OUTLINED_ERROR,
+                                    onClick = { onDelete(p.name) }
+                                )
+                            ),
+                            height = 38.dp,
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
                 }
             }
         }
-
-        // Saved Presets Card
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(26.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        ) {
-            Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    text = stringResource(R.string.saved_presets_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold
-                )
-                if (controller.savedPresets.isEmpty()) {
-                    Text(
-                        text = stringResource(R.string.saved_presets_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else {
-                    controller.savedPresets.forEachIndexed { i, p ->
-                        if (i > 0) HorizontalDivider()
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(p.name, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
-                                    val metaParts = listOfNotNull(
-                                        stringResource(R.string.preset_params_count, p.entries.size),
-                                        p.deviceModel.takeIf { it.isNotBlank() },
-                                        p.daxVersion.takeIf { it.isNotBlank() }
-                                    ).joinToString(" • ")
-                                    Text(
-                                        text = metaParts,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                            }
-                            ExpressiveActionButtonGroup(
-                                items = listOf(
-                                    ExpressiveActionItem(
-                                        label = stringResource(R.string.action_apply),
-                                        style = ExpressiveButtonStyle.TONAL,
-                                        onClick = {
-                                            val mismatch = !p.isSchemaCompatible() ||
-                                                (p.deviceModel.isNotBlank() && currentDevice.isNotBlank() && !p.deviceModel.equals(currentDevice, true)) ||
-                                                (p.daxVersion.isNotBlank() && currentDax.isNotBlank() && !p.daxVersion.equals(currentDax, true))
-                                            if (mismatch) {
-                                                importPreview = p
-                                            } else {
-                                                controller.applyPreset(p)
-                                            }
-                                        }
-                                    ),
-                                    ExpressiveActionItem(
-                                        label = stringResource(R.string.action_export),
-                                        style = ExpressiveButtonStyle.OUTLINED,
-                                        onClick = { exportCandidate = p }
-                                    ),
-                                    ExpressiveActionItem(
-                                        label = stringResource(R.string.action_delete),
-                                        style = ExpressiveButtonStyle.OUTLINED_ERROR,
-                                        isDestructive = true,
-                                        onClick = { controller.deletePreset(p) }
-                                    )
-                                ),
-                                height = 38.dp,
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(10.dp))
     }
 }
 
@@ -367,6 +469,7 @@ private fun PresetImportSheet(
     onPickFile: () -> Unit,
     onConfirmJson: () -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     val jsonInput = textState.text.toString()
     val sheetState = rememberBottomSheetState(
         SheetValue.Hidden,
@@ -376,11 +479,13 @@ private fun PresetImportSheet(
     DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = DaxShapeTokens.sheet
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -391,7 +496,10 @@ private fun PresetImportSheet(
                 fontWeight = FontWeight.Bold
             )
             FilledTonalButton(
-                onClick = { dismissController.dismiss(onPickFile) },
+                onClick = {
+                    haptics.click()
+                    dismissController.dismiss(onPickFile)
+                },
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
             ) {
@@ -405,7 +513,10 @@ private fun PresetImportSheet(
                 modifier = Modifier.fillMaxWidth()
             )
             Button(
-                onClick = { dismissController.dismiss(onConfirmJson) },
+                onClick = {
+                    haptics.click()
+                    dismissController.dismiss(onConfirmJson)
+                },
                 enabled = jsonInput.isNotBlank(),
                 shape = RoundedCornerShape(50),
                 modifier = Modifier.fillMaxWidth().height(48.dp)
@@ -434,11 +545,13 @@ private fun PresetExportSheet(
     DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = DaxShapeTokens.sheet
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -503,11 +616,13 @@ private fun PresetImportCompatSheet(
     DaxPredictiveModalSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+        shape = DaxShapeTokens.sheet
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
@@ -571,13 +686,13 @@ private fun PresetCompatibilitySummaryCard(
                     value = patch.entries.size.toString(),
                     highlightMismatch = false
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
                 CompatInfoRow(
                     label = stringResource(R.string.preset_meta_device),
                     value = patch.deviceModel.ifBlank { currentDevice.ifBlank { "—" } },
                     highlightMismatch = !deviceMatch
                 )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.40f))
                 CompatInfoStackedRow(
                     label = stringResource(R.string.preset_meta_dax),
                     value = patch.daxVersion.ifBlank { currentDax.ifBlank { "—" } },

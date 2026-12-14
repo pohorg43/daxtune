@@ -1,6 +1,7 @@
 package com.daxtune.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,6 +9,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
@@ -35,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.daxtune.R
@@ -42,6 +45,7 @@ import com.daxtune.core.root.DolbySystemProperty
 import com.daxtune.core.root.PropValueKind
 import com.daxtune.core.root.PropVerificationStatus
 import com.daxtune.state.DaxTuneController
+import com.daxtune.ui.components.DaxSectionCard
 import com.daxtune.ui.components.ExpressiveConnectedToggleGroup
 import com.daxtune.ui.components.ExpressiveLoadingIndicator
 import com.daxtune.ui.components.ExpressiveSlider
@@ -50,8 +54,11 @@ import com.daxtune.ui.theme.DaxShapeTokens
 import com.daxtune.ui.theme.DaxTextStyles
 import kotlin.math.roundToInt
 
+private val INT_RANGE_REGEX = Regex("(-?\\d+)\\s*[–\\-]\\s*(-?\\d+)")
+
 @Composable
 fun DolbyPropsSection(controller: DaxTuneController) {
+    val haptics = rememberDaxHaptics()
     LaunchedEffect(Unit) {
         if (controller.dolbyProps.isEmpty() && !controller.isScanningProps) {
             controller.scanDolbyProperties()
@@ -79,19 +86,15 @@ fun DolbyPropsSection(controller: DaxTuneController) {
     }
 
     val allProps = controller.dolbyProps
-    val activeProps = allProps.filter { it.status != PropVerificationStatus.UNVERIFIED_PLACEBO }
-    val inactiveProps = allProps.filter { it.status == PropVerificationStatus.UNVERIFIED_PLACEBO }
+    val (activeProps, inactiveProps) = remember(allProps) {
+        allProps.partition { it.status != PropVerificationStatus.UNVERIFIED_PLACEBO }
+    }
     val displayed = if (showInactive) inactiveProps else activeProps
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         // Summary & Clickable Colored Status Pills
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = DaxShapeTokens.card,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        DaxSectionCard {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -113,7 +116,10 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                         ExpressiveLoadingIndicator(size = 40.dp)
                     } else {
                         OutlinedButton(
-                            onClick = { controller.scanDolbyProperties() },
+                            onClick = {
+                                haptics.click()
+                                controller.scanDolbyProperties()
+                            },
                             shape = DaxShapeTokens.pill
                         ) {
                             Text(stringResource(R.string.props_scan))
@@ -169,11 +175,13 @@ fun DolbyPropsSection(controller: DaxTuneController) {
             )
         } else {
             displayed.forEach { prop ->
-                DolbyPropCard(
-                    prop = prop,
-                    onDirectValueChange = { newVal -> applyOrWarn(prop.name, newVal) },
-                    onTapStringEdit = { editingPropName = prop.name }
-                )
+                key(prop.name) {
+                    DolbyPropCard(
+                        prop = prop,
+                        onDirectValueChange = { newVal -> applyOrWarn(prop.name, newVal) },
+                        onTapStringEdit = { editingPropName = prop.name }
+                    )
+                }
             }
         }
     }
@@ -210,6 +218,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
             confirmButton = {
                 Button(
                     onClick = {
+                        haptics.click()
                         pendingPropChange = null
                         controller.setDolbyProperty(pending.first, pending.second, persistToModule = true)
                     },
@@ -219,7 +228,10 @@ fun DolbyPropsSection(controller: DaxTuneController) {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { pendingPropChange = null }) {
+                TextButton(onClick = {
+                    haptics.click()
+                    pendingPropChange = null
+                }) {
                     Text(stringResource(R.string.action_cancel))
                 }
             }
@@ -228,7 +240,7 @@ fun DolbyPropsSection(controller: DaxTuneController) {
 }
 
 private fun parseIntRange(hint: String): IntRange? {
-    val m = Regex("(-?\\d+)\\s*[–\\-]\\s*(-?\\d+)").find(hint) ?: return null
+    val m = INT_RANGE_REGEX.find(hint) ?: return null
     val a = m.groupValues[1].toIntOrNull() ?: return null
     val b = m.groupValues[2].toIntOrNull() ?: return null
     return if (b > a) a..b else null
@@ -244,7 +256,9 @@ private fun DolbyPropCard(
     val isInactive = prop.status == PropVerificationStatus.UNVERIFIED_PLACEBO
     val isBoolFlag = !isInactive && !prop.isReadOnly &&
         (prop.valueKind == PropValueKind.BOOL_ZERO_ONE || prop.valueKind == PropValueKind.BOOL_TRUE_FALSE)
-    val intRange = if (!isInactive && prop.valueKind == PropValueKind.INT_RANGE) parseIntRange(prop.rangeHint) else null
+    val intRange = remember(isInactive, prop.valueKind, prop.rangeHint) {
+        if (!isInactive && prop.valueKind == PropValueKind.INT_RANGE) parseIntRange(prop.rangeHint) else null
+    }
     val isStringEditable = !isInactive && !isBoolFlag && intRange == null
 
     val boolChecked = when (prop.currentValue.lowercase()) {
@@ -258,8 +272,29 @@ private fun DolbyPropCard(
         ?: intRange?.first ?: 0)
     var sliderInt by remember(prop.name, currentInt) { mutableIntStateOf(currentInt) }
 
-    val cardContent: @Composable () -> Unit = {
-        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val interaction = when {
+        isBoolFlag -> Modifier.toggleable(value = boolChecked, role = Role.Switch) { checked ->
+            haptics.toggle(checked)
+            val value = if (prop.valueKind == PropValueKind.BOOL_TRUE_FALSE) checked.toString()
+                else if (checked) "1" else "0"
+            onDirectValueChange(value)
+        }
+        isStringEditable -> Modifier.clickable(role = Role.Button) {
+            haptics.click()
+            onTapStringEdit()
+        }
+        else -> Modifier
+    }
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = DaxShapeTokens.compactCard,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().then(interaction).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -272,18 +307,7 @@ private fun DolbyPropCard(
                 )
                 when {
                     isBoolFlag -> {
-                        Switch(
-                            checked = boolChecked,
-                            onCheckedChange = { enabled ->
-                                haptics.toggle(enabled)
-                                val nextVal = if (prop.valueKind == PropValueKind.BOOL_TRUE_FALSE) {
-                                    if (enabled) "true" else "false"
-                                } else {
-                                    if (enabled) "1" else "0"
-                                }
-                                onDirectValueChange(nextVal)
-                            }
-                        )
+                        Switch(checked = boolChecked, onCheckedChange = null)
                     }
                     intRange != null -> {
                         Surface(
@@ -320,7 +344,7 @@ private fun DolbyPropCard(
 
             // Inline Material 3 Expressive stepped slider directly on card for numeric ranges (no Edit button needed!)
             if (intRange != null) {
-                val steps = (intRange.last - intRange.first - 1).coerceAtLeast(0)
+                val span = intRange.last - intRange.first
                 ExpressiveSlider(
                     value = sliderInt.coerceIn(intRange.first, intRange.last).toFloat(),
                     onValueChange = { f ->
@@ -336,7 +360,7 @@ private fun DolbyPropCard(
                         }
                     },
                     valueRange = intRange.first.toFloat()..intRange.last.toFloat(),
-                    steps = steps
+                    steps = if (span in 2..16) span - 1 else 0
                 )
             }
 
@@ -409,27 +433,6 @@ private fun DolbyPropCard(
             }
         }
     }
-
-    if (isStringEditable) {
-        Card(
-            onClick = onTapStringEdit,
-            modifier = Modifier.fillMaxWidth(),
-            shape = DaxShapeTokens.compactCard,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-        ) {
-            cardContent()
-        }
-    } else {
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = DaxShapeTokens.compactCard,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f))
-        ) {
-            cardContent()
-        }
-    }
 }
 
 @Composable
@@ -438,6 +441,7 @@ private fun EditDolbyPropDialog(
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
+    val haptics = rememberDaxHaptics()
     val valueFieldState = key(prop.name) {
         rememberTextFieldState(
             initialText = prop.persistedValue.ifBlank {
@@ -467,14 +471,20 @@ private fun EditDolbyPropDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(valueFieldState.text.toString()) },
+                onClick = {
+                    haptics.click()
+                    onSave(valueFieldState.text.toString())
+                },
                 shape = CircleShape
             ) {
                 Text(stringResource(R.string.action_apply))
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = {
+                haptics.click()
+                onDismiss()
+            }) {
                 Text(stringResource(R.string.action_cancel))
             }
         }

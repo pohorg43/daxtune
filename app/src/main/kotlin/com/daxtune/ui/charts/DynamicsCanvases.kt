@@ -690,32 +690,20 @@ fun VolumeLevelerCanvas(
                     alpha = contentAlpha
                 )
 
-                // Axis labels are drawn last and are not dimmed with the graph. The
-                // corner tick (-40) gets separate Y (-40 at bottom) and X (-40 at
-                // left) labels so the corner never shows two glyphs in one slot.
+                // The Y axis owns the shared -40 dBFS corner label.
                 tickLayouts.forEach { (db, layout) ->
-                    val x = xForDb(db.toFloat(), w)
-                    val labelX = (x - layout.size.width / 2f).coerceIn(
-                        4.dp.toPx(),
-                        (w - layout.size.width - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())
-                    )
-                    drawText(layout, topLeft = Offset(labelX, bottom + 5.dp.toPx()))
-
                     if (db != -40) {
-                        val y = yForDb(db.toFloat(), h)
-                        val labelY = (y - layout.size.height / 2f).coerceIn(
-                            0f,
-                            (h - layout.size.height).coerceAtLeast(0f)
+                        val x = xForDb(db.toFloat(), w)
+                        val labelX = (x - layout.size.width / 2f).coerceIn(
+                            4.dp.toPx(),
+                            (w - layout.size.width - 4.dp.toPx()).coerceAtLeast(4.dp.toPx())
                         )
-                        drawText(layout, topLeft = Offset(6.dp.toPx(), labelY))
+                        drawText(layout, topLeft = Offset(labelX, bottom + 5.dp.toPx()))
                     }
-                }
-                // Bottommost Y tick (-40): its label sits fully below the plot bottom.
-                tickLayouts.firstOrNull { it.first == -40 }?.let { (_, layout) ->
-                    val y = yForDb(-40f, h)
-                    val labelY = (y + layout.size.height / 2f).coerceIn(
-                        bottom,
-                        (h - layout.size.height).coerceAtLeast(bottom)
+                    val y = yForDb(db.toFloat(), h)
+                    val labelY = (y - layout.size.height / 2f).coerceIn(
+                        0f,
+                        (h - layout.size.height).coerceAtLeast(0f)
                     )
                     drawText(layout, topLeft = Offset(6.dp.toPx(), labelY))
                 }

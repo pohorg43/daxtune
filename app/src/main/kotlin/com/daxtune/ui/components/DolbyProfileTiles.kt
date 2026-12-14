@@ -4,15 +4,21 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,16 +27,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
@@ -54,6 +61,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -66,6 +74,11 @@ import com.daxtune.core.model.DaxTuning
 import com.daxtune.ui.theme.DaxDimens
 import com.daxtune.ui.theme.DaxShapeTokens
 import com.daxtune.ui.theme.DaxTextStyles
+import java.util.concurrent.ConcurrentHashMap
+
+private class OptionalBitmap(val bitmap: ImageBitmap?)
+
+private val nativeDolbyTileBitmaps = ConcurrentHashMap<String, OptionalBitmap>()
 
 /**
  * Dynamically loads native OEM Dolby profile tile artwork from `com.android.settings`
@@ -85,6 +98,12 @@ private fun loadNativeDolbyTileBitmap(context: Context, profileName: String): Im
         key.contains("street") -> "dolby_mode_street"
         else -> return null
     }
+    return nativeDolbyTileBitmaps.computeIfAbsent(resName) { name ->
+        OptionalBitmap(decodeNativeDolbyTileBitmap(context, name))
+    }.bitmap
+}
+
+private fun decodeNativeDolbyTileBitmap(context: Context, resName: String): ImageBitmap? {
     return runCatching {
         val pm = context.packageManager
         val res = pm.getResourcesForApplication("com.android.settings")
@@ -220,13 +239,10 @@ fun DolbyRouteAndProfileSelector(
 
     Column(verticalArrangement = Arrangement.spacedBy(DaxDimens.gridGap)) {
         // Compact 2-Row Route & Tuning Card (matching clean settings-style layout)
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            shape = DaxShapeTokens.card,
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f))
+        DaxSectionCard(
+            contentPadding = PaddingValues(horizontal = DaxDimens.cardPadding, vertical = 12.dp)
         ) {
-            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 // Row 1: Output Device (M3 Expressive Connected Toggle Button Group)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
@@ -240,7 +256,9 @@ fun DolbyRouteAndProfileSelector(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = detectedRouteLabel,
+                            text = if (detectedRouteLabel.equals("Speaker", ignoreCase = true)) {
+                                stringResource(R.string.endpoint_speaker)
+                            } else detectedRouteLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -271,7 +289,7 @@ fun DolbyRouteAndProfileSelector(
                                 onRefreshLiveState()
                                 showTuningSheet = true
                             }
-                            .padding(vertical = 4.dp),
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -369,12 +387,16 @@ fun DolbyRouteAndProfileSelector(
                         )
                     }
                 }
-                Text(
-                    text = if (showProfileTiles) stringResource(R.string.action_collapse)
-                    else stringResource(R.string.action_expand),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
+                val rotation = animateFloatAsState(
+                    targetValue = if (showProfileTiles) 180f else 0f,
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    label = "profileChevron"
+                )
+                Icon(
+                    imageVector = DaxIcons.ChevronDown,
+                    contentDescription = stringResource(if (showProfileTiles) R.string.action_collapse else R.string.action_expand),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp).graphicsLayer { rotationZ = rotation.value }
                 )
             }
         }
@@ -409,6 +431,7 @@ fun DolbyRouteAndProfileSelector(
                 modifier = Modifier
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -482,6 +505,7 @@ fun DolbyRouteAndProfileSelector(
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun DolbyProfileTileCard(
     profile: DaxProfile,
@@ -493,11 +517,23 @@ private fun DolbyProfileTileCard(
     val context = LocalContext.current
     val nativeBitmap = remember(profile.name) { loadNativeDolbyTileBitmap(context, profile.name) }
     val displayTitle = localizedProfileName(profile.name)
-    val selectionBorderColor = if (dolbyEnabled) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        MaterialTheme.colorScheme.surfaceContainerHigh
-    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressScaleState = rememberTapScaleState(interactionSource, pressedScale = 0.96f)
+    val motion = MaterialTheme.motionScheme
+    val borderWidth = animateDpAsState(
+        targetValue = if (selected) 2.5.dp else 1.dp,
+        animationSpec = motion.fastSpatialSpec(),
+        label = "profileTileBorderWidth"
+    )
+    val borderColor = animateColorAsState(
+        targetValue = when {
+            !selected -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+            dolbyEnabled -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "profileTileBorderColor"
+    )
     val selectionBadgeColor = if (dolbyEnabled) {
         MaterialTheme.colorScheme.primary
     } else {
@@ -515,10 +551,16 @@ private fun DolbyProfileTileCard(
 
     Card(
         onClick = onClick,
-        modifier = modifier.height(DaxDimens.profileTileHeight),
-        shape = DaxShapeTokens.tile,
-        border = if (selected) BorderStroke(2.5.dp, selectionBorderColor)
-        else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+        interactionSource = interactionSource,
+        modifier = modifier
+            .height(DaxDimens.profileTileHeight)
+            .graphicsLayer {
+                val s = pressScaleState.value
+                scaleX = s
+                scaleY = s
+            }
+            .daxTileBorder(DaxShapeTokens.tile, borderWidth, borderColor),
+        shape = DaxShapeTokens.tile
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             if (nativeBitmap != null) {
@@ -575,7 +617,11 @@ private fun DolbyProfileTileCard(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                if (selected) {
+                AnimatedVisibility(
+                    visible = selected,
+                    enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())
+                ) {
                     Surface(
                         shape = RoundedCornerShape(50),
                         color = selectionBadgeColor

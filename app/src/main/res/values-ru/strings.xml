@@ -22,6 +22,8 @@
     <string name="theme_light">Светлая</string>
     <string name="settings_dynamic_color">Динамические цвета</string>
     <string name="settings_dynamic_color_desc">Палитра из обоев системы.</string>
+    <string name="settings_show_stock_curve">Показывать стоковую кривую</string>
+    <string name="settings_show_stock_curve_desc">Пунктирная эталонная кривая на графиках EQ и PEQ.</string>
     <string name="settings_behavior">Звук и поведение</string>
     <string name="settings_live_default_desc">Применять правки DSP мгновенно через AudioEffect DAP.</string>
     <string name="settings_auto_route">Автовыбор аудио-роута</string>
@@ -131,7 +133,11 @@
     <string name="cat_stage">Сцена</string>
     <string name="link_lr_channels">Связать L+R</string>
     <string name="chart_selected_band">Выбранная полоса</string>
-    <string name="regulator_warning_banner">АППАРАТНЫЙ РИСК: пороги защиты динамика</string>
+    <string name="regulator_threshold_high">Верхний</string>
+    <string name="regulator_threshold_low">Нижний</string>
+    <string name="regulator_isolated">Изолированная полоса (Isolated)</string>
+    <string name="regulator_stress_band">S%1$d</string>
+    <string name="regulator_stress_hud">%1$s · %2$s</string>
 
     <string name="tuner_ieq_preset">Пресет IEQ</string>
     <string name="tuner_ieq_curve">Кривая IEQ (20 полос)</string>
@@ -215,7 +221,7 @@
     <string name="tuner_section_mi">Media Intelligence (MI)</string>
     <string name="tuner_section_sibilance_only">Подавление сибилянтов</string>
     <string name="tuner_section_leveler">Уровень громкости</string>
-    <string name="volume_modeler_limiter_title">Моделирование громкости и лимитер</string>
+    <string name="volume_modeler_limiter_title">Volume Modeler и лимитер</string>
     <string name="tuner_leveler_amount">Степень выравнивания</string>
     <string name="tuner_leveler_in_target">Целевой вход</string>
     <string name="tuner_leveler_out_target">Целевой выход</string>
@@ -223,6 +229,35 @@
     <string name="dynamics_sibilance_hud">B%1$d · %2$s</string>
     <string name="dynamics_leveler_hud">Вх %1$s · Вых %2$s dBFS</string>
     <string name="tuner_section_stress_only">Regulator Stress</string>
+    <string name="tuner_lock">Заблокировать</string>
+    <string name="tuner_unlock">Разблокировать</string>
+    <string name="tuner_audio_optimizer">Audio Optimizer</string>
+    <string name="tuner_audio_regulator">Audio Regulator</string>
+    <string name="tuner_ieq_amount">IEQ Amount</string>
+    <string name="tuner_volume_modeler_calibration">Volume Modeler Calibration</string>
+    <string name="tuner_volmax_boost">Volmax Boost</string>
+    <string name="tuner_calibration_boost">Calibration Boost</string>
+    <string name="tuner_peak_limiter_ceiling">Peak Limiter Ceiling</string>
+    <string name="tuner_dialog_enhancer">Усиление диалогов</string>
+    <string name="tuner_dialog_amount">Степень усиления</string>
+    <string name="tuner_ducking">Ducking</string>
+    <string name="tuner_reverb_suppression">Подавление реверберации</string>
+    <string name="tuner_suppression_amount">Степень подавления</string>
+    <string name="tuner_rms_attenuation_target">RMS Attenuation Target</string>
+    <string name="tuner_rms_averaging_window">RMS Averaging Window</string>
+    <string name="tuner_attenuation_attack">Атака ослабления</string>
+    <string name="tuner_attenuation_release">Спад ослабления</string>
+    <string name="tuner_speaker_distortion_protection">Защита от искажений динамика</string>
+    <string name="tuner_overdrive">Overdrive</string>
+    <string name="tuner_distortion_slope">Distortion Slope</string>
+    <string name="tuner_timbre_preservation">Timbre Preservation</string>
+    <string name="regulator_thresholds">Пороги (dBFS)</string>
+    <string name="tuner_mi_ieq_steering">MI IEQ Steering</string>
+    <string name="tuner_mi_dv_leveler_steering">MI DV Leveler Steering</string>
+    <string name="tuner_mi_surround_compressor_steering">MI Surround Compressor Steering</string>
+    <string name="tuner_mi_adaptive_virtualizer_steering">MI Adaptive Virtualizer Steering</string>
+    <string name="tuner_mi_dialog_enhancer_steering">MI Dialog Enhancer Steering</string>
+    <string name="tuner_mi_virtualizer_binaural_steering">MI Virtualizer Binaural Steering</string>
 
     <string name="props_title">Свойства Dolby</string>
     <string name="props_subtitle">Показывает системные свойства, которые реально используются аудиосервисами Dolby, и неактивные записи.</string>
@@ -254,6 +289,7 @@
     <string name="prop_note_unused_generic">Не считывается аудиосервисами Dolby на этом устройстве</string>
 
     <string name="preset_save_title">Сохранить пресет</string>
+    <string name="preset_delete_title">Удалить «%1$s»?</string>
     <string name="preset_name_hint">Название пресета</string>
     <string name="preset_import_title">Импорт пресета</string>
     <string name="preset_import_from_file">Выбрать JSON-файл…</string>
@@ -273,6 +309,7 @@
     <string name="preset_compat_warn_both">Устройство и версия DAX не совпадают — проверьте звук после применения.</string>
     <string name="preset_compat_schema_error">Формат конфигурации несовместим с этой версией приложения.</string>
     <string name="diff_section_title">Отличия от базы (%1$d)</string>
+    <string name="diff_more_count">+%1$d ещё</string>
     <string name="diff_empty">Пока нет изменений.</string>
     <string name="saved_presets_title">Сохранённые пресеты</string>
     <string name="saved_presets_empty">Пресеты ещё не сохранены.</string>
@@ -355,7 +392,7 @@
     <string name="ov_toggle_virtual_bass">Виртуальный бас</string>
     <string name="ov_toggle_surround_decoder">Декодер объёма</string>
     <string name="ov_toggle_bass_mbdrc">Bass MBDRC</string>
-    <string name="ov_toggle_volume_modeler">Моделер громкости</string>
+    <string name="ov_toggle_volume_modeler">Volume Modeler</string>
 
     <string name="ov_state_on">Вкл</string>
     <string name="ov_state_off">Выкл</string>

@@ -43,6 +43,11 @@ dependencies {
 kotlin {
     compilerOptions {
         jvmTarget.set(JvmTarget.JVM_26)
-        freeCompilerArgs.add("-Xfull-value-classes")
+        freeCompilerArgs.addAll(
+            "-Xfull-value-classes",
+            "-Xno-param-assertions",
+            "-Xno-call-assertions",
+            "-Xno-receiver-assertions"
+        )
     }
 }

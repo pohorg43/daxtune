@@ -114,7 +114,8 @@ fun ComplexEqEditorCanvas(
     rightChannelColor: Color = ComplexEqUnspecifiedColor,
     legendRangeText: String? = null,
     isClipping: Boolean = false,
-    oemRightDb: List<Float> = emptyList()
+    oemRightDb: List<Float> = emptyList(),
+    showOemCurve: Boolean = true
 ) {
     val haptics = rememberDaxHaptics()
     val currentHaptics by rememberUpdatedState(haptics)
@@ -649,7 +650,7 @@ fun ComplexEqEditorCanvas(
                 }
 
                 // 1. Optional OEM base reference (dashed)
-                if (oemLeftDb.size == ComplexEqEngine.BIN_COUNT && oemLeftDb.any { abs(it) > 0.15f }) {
+                if (showOemCurve && oemLeftDb.size == ComplexEqEngine.BIN_COUNT && oemLeftDb.any { abs(it) > 0.15f }) {
                     build77Path(oemLeftDb, ::dbToY, oemPath)
                     drawPath(
                         path = oemPath,
@@ -831,78 +832,53 @@ fun ComplexEqEditorCanvas(
                     } // drawWithCache
             , onDraw = {})
 
-            // Floating HUD badge while dragging or drawing; compact L/R legend otherwise.
-            // Animated mix is read inside the HUD helpers, not by this Box.
-            val hudText = touchHudText
-            val hudModifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(
-                    top = DaxChartTokens.HudTopPadding,
-                    end = DaxChartTokens.HudEndPadding
-                )
-            if (hudText != null) {
-                ComplexEqDragHud(
-                    hudText = hudText,
-                    activeMixState = activeMixState,
-                    onSurfaceVariant = onSurfaceVariant,
-                    leftColor = leftColor,
-                    modifier = hudModifier
-                )
-            } else if (legendRangeText != null) {
-                ComplexEqLegendHud(
-                    legendRangeText = legendRangeText,
-                    isClipping = isClipping,
-                    activeMixState = activeMixState,
-                    onSurfaceVariant = onSurfaceVariant,
-                    leftColor = leftColor,
-                    rightColor = rightColor,
-                    errorColor = errorColor,
-                    modifier = hudModifier
-                )
-            }
+            ComplexEqHud(
+                dragText = { touchHudText },
+                legendRangeText = legendRangeText,
+                isClipping = isClipping,
+                activeMixState = activeMixState,
+                onSurfaceVariant = onSurfaceVariant,
+                leftColor = leftColor,
+                rightColor = rightColor,
+                errorColor = errorColor,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(
+                        top = DaxChartTokens.HudTopPadding,
+                        end = DaxChartTokens.HudEndPadding
+                    )
+            )
         }
     }
 }
 
-/** Drag HUD: animated mix read stays inside this composable's scope. */
+/** Keep the same pill across gesture boundaries so it can animate between the two widths. */
 @Composable
-private fun ComplexEqDragHud(
-    hudText: String,
-    activeMixState: State<Float>,
-    onSurfaceVariant: Color,
-    leftColor: Color,
-    modifier: Modifier = Modifier
-) {
-    val hudGrayLeft = lerp(onSurfaceVariant, leftColor, activeMixState.value)
-    DaxChartHud(modifier = modifier) {
-        DaxChartHudDot(color = hudGrayLeft)
-        DaxChartHudText(text = hudText)
-    }
-}
-
-/** Legend HUD: animated mix read stays inside this composable's scope. */
-@Composable
-private fun ComplexEqLegendHud(
-    legendRangeText: String,
+private fun ComplexEqHud(
+    dragText: () -> String?,
+    legendRangeText: String?,
     isClipping: Boolean,
     activeMixState: State<Float>,
     onSurfaceVariant: Color,
     leftColor: Color,
     rightColor: Color,
     errorColor: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier
 ) {
-    val hudActiveMix = activeMixState.value
-    val hudGrayLeft = lerp(onSurfaceVariant, leftColor, hudActiveMix)
-    val hudGrayRight = lerp(onSurfaceVariant, rightColor, hudActiveMix)
+    val hudText = dragText()
+    if (hudText == null && legendRangeText == null) return
     DaxChartHud(modifier = modifier) {
-        DaxChartHudDot(color = hudGrayLeft)
-        DaxChartHudText(text = "L")
-        DaxChartHudDot(color = hudGrayRight)
-        DaxChartHudText(text = "R")
-        DaxChartHudText(
-            text = legendRangeText,
-            color = if (isClipping) errorColor else onSurfaceVariant
-        )
+        DaxChartHudDot(onSurfaceVariant, leftColor, activeMixState)
+        if (hudText != null) {
+            DaxChartHudText(text = hudText)
+        } else if (legendRangeText != null) {
+            DaxChartHudText(text = "L")
+            DaxChartHudDot(onSurfaceVariant, rightColor, activeMixState)
+            DaxChartHudText(text = "R")
+            DaxChartHudText(
+                text = legendRangeText,
+                color = if (isClipping) errorColor else onSurfaceVariant
+            )
+        }
     }
 }

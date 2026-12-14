@@ -9,7 +9,6 @@ object DaxDimens {
     val tunerScreenVertical = 10.dp
     val contentMaxWidth = 720.dp
     val wideContentMaxWidth = 1440.dp
-    val dashboardTwoPaneMinWidth = 1000.dp
 
     val cardPadding = 16.dp
     val cardPaddingLarge = 18.dp

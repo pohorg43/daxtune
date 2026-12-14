@@ -1,7 +1,11 @@
 package com.daxtune.ui.charts
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,9 +26,11 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -84,9 +90,18 @@ fun DaxChartHud(
     content: @Composable RowScope.() -> Unit
 ) {
     Surface(
-        modifier = modifier,
-        shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f)
+        // Paint the pill at the animated bounds, outside the target-sized content.
+        modifier = modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f))
+            .animateContentSize(
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 2600f
+                ),
+                alignment = Alignment.TopEnd
+            ),
+        color = Color.Transparent
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -100,6 +115,11 @@ fun DaxChartHud(
 @Composable
 fun DaxChartHudDot(color: Color, modifier: Modifier = Modifier) {
     Box(modifier = modifier.size(8.dp).background(color, CircleShape))
+}
+
+@Composable
+internal fun DaxChartHudDot(inactive: Color, active: Color, mix: State<Float>) {
+    Canvas(Modifier.size(8.dp)) { drawCircle(lerp(inactive, active, mix.value)) }
 }
 
 @Composable
